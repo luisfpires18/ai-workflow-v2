@@ -1,31 +1,81 @@
-# Independent review of a PR, dot-sourced by run.ps1 (uses its $Repo, $root, $TimeoutMin, Say,
-# Get-Prompt, Invoke-Claude). Reviewers are tried in order: codex, agy (Antigravity), claude.
-# A reviewer that is not installed, fails or gives no verdict is skipped.
+# Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1
+# (uses its $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
+
+# One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log.
+function Invoke-Reader([string]$tool, [string]$prompt, [string]$log) {
+    if ($tool -eq 'codex') { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo; return }
+    # agy ignores stdin, so it reads the prompt from a file that exists only during the run.
+    # Not under .git: in a worktree that is a file, not a folder.
+    $file = Join-Path $Repo '.runner-prompt.md'
+    [IO.File]::WriteAllText($file, $prompt)
+    $cmd = "agy --mode plan --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
+    $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo
+    Remove-Item $file -ErrorAction SilentlyContinue
+}
+
+# Investigation before planning, on a non-Claude model, so the planner starts from a short brief
+# instead of spending its own context on exploring. agy first, then codex. Returns the brief,
+# or '' when neither is installed or answers; the planner then investigates by itself.
+function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
+    $prompt = Get-Prompt 'brief' @{ ISSUE = $issue; ISSUE_TEXT = $issueText }
+    foreach ($tool in 'agy', 'codex') {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { continue }
+        $log = "$logBase-brief-$tool.log"
+        Invoke-Reader $tool $prompt $log
+        if (-not (Test-Path $log)) { continue }
+        $m = [regex]::Matches([IO.File]::ReadAllText($log), '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
+        if ($m -and $m.Groups[1].Value.Trim()) { Say "Repository brief by $tool."; return $m.Groups[1].Value.Trim() }
+    }
+    ''
+}
+
+# Sends a review prompt to the first reviewer that answers: codex, then agy (Antigravity), then
+# claude opus. A reviewer that is not installed, fails or gives no verdict is skipped.
 # Returns @{ verdict = 'accept' | 'reject' | ''; reviewer; log }.
-function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase) {
-    # shortcut: the whole diff goes into the prompt; a very large PR can overflow the reviewer and get parked.
-    $prompt = Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = (gh pr diff $pr) -join "`n" }
+function Get-Verdict([string]$prompt, [string]$logBase) {
     $verdict = ''; $log = ''
     foreach ($reviewer in 'codex', 'agy', 'claude') {
         if (-not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-$reviewer.log"
-        switch ($reviewer) {
-            'codex' { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo }
-            'agy' {
-                # agy ignores stdin, so it reads the prompt from a file that exists only during the review.
-                # Not under .git: in a worktree that is a file, not a folder.
-                $file = Join-Path $Repo '.runner-review.md'
-                [IO.File]::WriteAllText($file, $prompt)
-                $cmd = "agy --mode plan --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-review.md and follow its instructions exactly. Do not write a plan; just answer.`""
-                $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo
-                Remove-Item $file -ErrorAction SilentlyContinue
-            }
-            'claude' { $null = Invoke-Claude $prompt $log 'opus' }
-        }
+        if ($reviewer -eq 'claude') { $null = Invoke-Claude $prompt $log 'opus' } else { Invoke-Reader $reviewer $prompt $log }
         $verdict = Get-Result $log 'VERDICT'
         if ($verdict -in 'accept', 'reject') { break }
         $verdict = ''
         Say "Reviewer $reviewer gave no verdict; trying the next one."
     }
     @{ verdict = $verdict; reviewer = $reviewer; log = $log }
+}
+
+# Code review of a PR.
+function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase) {
+    # shortcut: the whole diff goes into the prompt; a very large PR can overflow the reviewer and get parked.
+    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = (gh pr diff $pr) -join "`n" }) $logBase
+}
+
+# Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
+# "## Plan" comment, a reviewer accepts or rejects it, the planner revises once. Returns '' when a plan is accepted, else the reason to park.
+# An issue that already carries a "Plan accepted" comment skips the phase (resume, or the owner's own plan).
+function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
+    $findings = 'None. This is the first draft.'
+    for ($round = 0; ; $round++) {
+        $comments = @((gh issue view $issue --json comments | ConvertFrom-Json).comments | ForEach-Object { [string]$_.body })
+        if ($comments | Where-Object { $_ -match '^\s*Plan accepted' }) { return '' }
+        if ($round -eq 0) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
+
+        $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' -ProjectTools
+        $issueNow = gh issue view $issue --json comments,labels | ConvertFrom-Json
+        if (@($issueNow.labels | ForEach-Object { $_.name }) -contains 'needs-human') { return '' }   # the planner parked it
+        $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
+        if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
+
+        $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round"
+        Say "Plan review round $round by $($r.reviewer): $($r.verdict)"
+        if ($r.verdict -eq 'accept') {
+            gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
+            return ''
+        }
+        if ($r.verdict -ne 'reject') { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
+        $findings = Get-LogTail $r.log
+        if ($round -ge 1) { return "The plan was still rejected after one revision. Last findings:`n`n$findings" }
+    }
 }

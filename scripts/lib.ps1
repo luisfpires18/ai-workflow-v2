@@ -33,6 +33,6 @@ function Test-LimitHit([string]$Log) {
 
 function Get-LogTail([string]$Log, [int]$Chars = 6000) {
     if (-not (Test-Path $Log)) { return '' }
-    $t = Get-Content -Raw $Log
+    $t = [IO.File]::ReadAllText($Log)   # UTF-8; Get-Content would read agent output as ANSI and garble accents
     if ($t.Length -gt $Chars) { $t.Substring($t.Length - $Chars) } else { $t }
 }

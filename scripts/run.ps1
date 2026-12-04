@@ -1,6 +1,6 @@
 # Autonomous loop over GitHub issues. Every step is a fresh agent process, so no context builds up.
 # Per issue, by size: investigation (findings, no PR) | small (implement, CI, merge) |
-# standard (implement, CI, review, fix, merge) | large (split into child issues).
+# standard (plan, plan review, implement, CI, review, fix, merge) | large (split into child issues).
 # Usage: .\scripts\run.ps1 -Repo <target repo> [-Milestone <title or number>]
 #        .\scripts\run.ps1 -Repo <target repo> -Issue <number> [-Size small|standard|large|investigation]
 param(
@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet' }
     small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $false; fix = 1 }
-    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $true;  fix = 2 }
+    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $true;  fix = 2; plan = $true }
     large         = @{ prompt = 'split';           pr = $false; model = 'opus' }
 }
 
@@ -59,6 +59,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [switch]$P
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($model) { $cmd += " --model $model" }
+    if ($model -eq 'fable') { $cmd += ' --fallback-model opus' }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo
         if ($code -eq -1) { Say "Session timed out after $TimeoutMin min."; return $code }
@@ -218,13 +219,16 @@ try {
 
         Sync-Default
         gh issue edit $issue --add-label wip | Out-Null
-        $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model -ProjectTools
+        $reason = ''                                             # non-empty = the runner parks the issue
+        if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
+        if (-not $reason -and -not ((Get-Issue $issue).labelNames -contains 'needs-human')) {
+            $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model -ProjectTools
+        }
 
         $info2 = Get-Issue $issue
         $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
-        $reason = ''                                             # non-empty = the runner parks the issue
-        $stop = $info2.labelNames -contains 'needs-human'        # the agent parked it itself
-        if (-not $stop -and -not $pr -and $info2.state -eq 'OPEN' -and -not ($info2.labelNames -contains 'epic')) {
+        $stop = $info2.labelNames -contains 'needs-human'        # an agent parked it itself
+        if (-not $reason -and -not $stop -and -not $pr -and $info2.state -eq 'OPEN' -and -not ($info2.labelNames -contains 'epic')) {
             $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
         }
 
@@ -264,7 +268,7 @@ try {
             }
             if ($round -ge $tier.fix) { $reason = "PR #$pr was still rejected after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
 
-            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $model -ProjectTools
+            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 1) { 'opus' } else { $model }) -ProjectTools   # a second failure goes to the stronger model
             $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
         }
 
