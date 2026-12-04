@@ -12,8 +12,7 @@ param(
     [int]$MaxRetries = 60,
     [int]$CloseoutRounds = 3,     # full-suite checks per milestone before the owner is asked
     [int]$Issue = 0,              # work exactly this issue instead of picking the next ready one
-    [string]$Size = '',           # with -Issue: force the size instead of reading it from the issue
-    [switch]$Worktree             # work in a separate git worktree instead of the repo folder itself
+    [string]$Size = ''            # with -Issue: force the size instead of reading it from the issue
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # gh prints UTF-8; without this, accents in issue text break
@@ -84,11 +83,11 @@ function Park([int]$n, [string]$reason, [string]$logs) {
     Remove-Item $file
 }
 
-# Step off whatever branch a session left behind. In a worktree that means detached: a branch can be
-# checked out in only one worktree, and the repo folder may hold the default branch.
+# Step off whatever branch a session left behind, onto the latest default branch. Detached, because
+# a branch can be checked out in only one worktree and the owner's folder may hold the default branch.
 function Leave-Branch {
-    if ($Worktree) { git checkout -q --detach "origin/$default" } else { git checkout -q $default }
-    if ($LASTEXITCODE -ne 0) { throw "Cannot check out $default in $Repo" }
+    git checkout -q --detach "origin/$default"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot check out origin/$default in $Repo" }
 }
 
 # Latest default branch, clean tree. Leftovers of an interrupted session are never deleted:
@@ -100,10 +99,6 @@ function Sync-Default {
     }
     git fetch origin --quiet
     Leave-Branch
-    if (-not $Worktree) {
-        git pull -q --ff-only
-        if ($LASTEXITCODE -ne 0) { throw "git pull failed on $default" }
-    }
 }
 
 # Close an epic (a split large issue) once none of its children is open.
@@ -140,24 +135,20 @@ function Invoke-Closeouts {
     }
 }
 
-# Default: work in the repo folder itself, one issue at a time. It must be clean, and its branch changes
-# while the runner works. -Worktree uses a separate worktree instead, for when the folder is in use.
+# The runner works in its own git worktree and removes it when the run ends. The owner's folder,
+# its branch and its uncommitted changes are never touched.
 $source = (Resolve-Path $Repo).Path
+$Repo = Join-Path $env:LOCALAPPDATA ("ai-workflow\worktrees\" + (Split-Path $source -Leaf))
 Push-Location $source
 try {
     $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
     if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $source. Run: gh repo create --source . --push" }
-    if ($Worktree) {
-        $Repo = Join-Path $env:LOCALAPPDATA ("ai-workflow\worktrees\" + (Split-Path $source -Leaf))
-        git fetch origin --quiet
-        git worktree prune
-        if (-not (Test-Path $Repo)) {
-            New-Item -ItemType Directory -Force (Split-Path $Repo) | Out-Null
-            git worktree add -q --detach $Repo "origin/$default"
-            if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
-        }
-    } elseif (git status --porcelain) {
-        throw "Uncommitted changes in $source (branch $(git symbolic-ref -q --short HEAD)). Commit or stash them first, or pass -Worktree."
+    git fetch origin --quiet
+    git worktree prune
+    if (-not (Test-Path $Repo)) {   # still there only after a run that was killed; it is reused, leftovers kept
+        New-Item -ItemType Directory -Force (Split-Path $Repo) | Out-Null
+        git worktree add -q --detach $Repo "origin/$default"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
     }
 } finally { Pop-Location }
 Say "Working in $Repo"
@@ -275,7 +266,16 @@ try {
         if ($reason) { Park $issue $reason $base } else { gh issue edit $issue --remove-label wip | Out-Null }
     }
 } finally {
-    # Leave the repo folder on its default branch, unless an interrupted session left work on an issue branch.
-    if (-not $Worktree -and $default -and -not (git status --porcelain)) { git checkout -q $default }
+    # Remove the worktree. Uncommitted work of an interrupted session is first committed to its issue
+    # branch; if it belongs to no issue branch, the worktree is kept instead of losing it.
+    if ((git status --porcelain) -and "$(git symbolic-ref -q --short HEAD)" -like 'issue-*') {
+        git add -A; git commit -q -m 'runner: leftover of an interrupted session' | Out-Null
+    }
+    $dirty = [bool](git status --porcelain)
     Pop-Location
+    if ($dirty) { Say "Worktree kept, it holds uncommitted work: $Repo" }
+    else {
+        git -C $source worktree remove --force $Repo
+        if ($LASTEXITCODE -ne 0) { Say "Could not remove the worktree (a program may hold files open): $Repo" }
+    }
 }
