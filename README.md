@@ -31,7 +31,8 @@ Enforced by the script, not by prose:
 - An issue without acceptance criteria is parked, not worked.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - The runner never closes a milestone and never merges a `risk:high` PR.
-- Leftover work is stashed, never deleted.
+- The runner works in its own git worktree (`%LOCALAPPDATA%i-workflow\worktrees\<repo>`). Your folder, your branch and your uncommitted work are never touched.
+- Leftover work of an interrupted session is committed to its issue branch, never deleted.
 
 Given to every agent ([prompts/rules.md](prompts/rules.md)):
 - No merge, no push to the default branch.
@@ -55,7 +56,7 @@ Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list i
 
 ## Run
 
-Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The target repo needs a GitHub remote and a clean working tree.
+Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The target repo needs a GitHub remote. It may be on any branch, with uncommitted work.
 
 ```powershell
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"

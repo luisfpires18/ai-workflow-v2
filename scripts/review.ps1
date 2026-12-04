@@ -12,10 +12,13 @@ function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase)
         switch ($reviewer) {
             'codex' { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo }
             'agy' {
-                # agy ignores stdin, so it reads the prompt from an untracked file.
-                [IO.File]::WriteAllText((Join-Path $Repo '.git\runner-review.md'), $prompt)
-                $cmd = "agy --mode plan --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .git/runner-review.md and follow its instructions exactly. Do not write a plan; just answer.`""
+                # agy ignores stdin, so it reads the prompt from a file that exists only during the review.
+                # Not under .git: in a worktree that is a file, not a folder.
+                $file = Join-Path $Repo '.runner-review.md'
+                [IO.File]::WriteAllText($file, $prompt)
+                $cmd = "agy --mode plan --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-review.md and follow its instructions exactly. Do not write a plan; just answer.`""
                 $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo
+                Remove-Item $file -ErrorAction SilentlyContinue
             }
             'claude' { $null = Invoke-Claude $prompt $log 'opus' }
         }

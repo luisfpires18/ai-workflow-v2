@@ -82,12 +82,17 @@ function Park([int]$n, [string]$reason, [string]$logs) {
     Remove-Item $file
 }
 
-# Clean default branch. Leftovers of a timed-out session are stashed, never deleted.
+# Put the worktree on the latest default branch, detached: a branch can be checked out in only one
+# worktree, and the owner's folder may have the default branch. Leftovers of an interrupted session
+# are committed to the issue branch they belong to, so nothing is lost and the owner's stash stays clean.
 function Sync-Default {
-    if (git status --porcelain) { git stash push -u -m 'runner: leftover' | Out-Null }
-    git checkout $default | Out-Null
-    git pull --ff-only | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "git pull failed on $default" }
+    if (git status --porcelain) {
+        if (git symbolic-ref -q HEAD) { git add -A; git commit -q -m 'runner: leftover of an interrupted session' | Out-Null }
+        else { git reset -q --hard; git clean -fdq }   # no branch: only read-only sessions run here
+    }
+    git fetch origin --quiet
+    git checkout -q --detach "origin/$default"
+    if ($LASTEXITCODE -ne 0) { throw "Cannot check out origin/$default in $Repo" }
 }
 
 # Close an epic (a split large issue) once none of its children is open.
@@ -124,11 +129,25 @@ function Invoke-Closeouts {
     }
 }
 
-Push-Location $Repo
+# The runner works in its own git worktree, so the owner's folder, branch and uncommitted work are never touched.
+$source = (Resolve-Path $Repo).Path
+$Repo = Join-Path $env:LOCALAPPDATA ("ai-workflow\worktrees\" + (Split-Path $source -Leaf))
+Push-Location $source
 try {
     $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
-    if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $Repo. Run: gh repo create --source . --push" }
-    if (git status --porcelain) { throw "Uncommitted changes in $Repo. Commit or stash them first." }
+    if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $source. Run: gh repo create --source . --push" }
+    git fetch origin --quiet
+    git worktree prune
+    if (-not (Test-Path $Repo)) {
+        New-Item -ItemType Directory -Force (Split-Path $Repo) | Out-Null
+        git worktree add -q --detach $Repo "origin/$default"
+        if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
+    }
+} finally { Pop-Location }
+Say "Working in $Repo"
+
+Push-Location $Repo
+try {
 
     foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
                    @('risk:high', 'B60205'), @('milestone-report', '0E8A16')) {
@@ -221,6 +240,7 @@ try {
                     Say "Issue #$issue waits for owner approval."
                     break
                 }
+                git checkout -q --detach   # step off the PR branch so it can be deleted
                 gh pr merge $pr --squash --delete-branch | Out-Null
                 if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
                 gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round." | Out-Null

@@ -1,4 +1,4 @@
-You work unattended. Every issue of the milestone "{{MILESTONE}}" is closed. Check that the result holds together. You are on the up-to-date default branch. Change no file.
+You work unattended. Every issue of the milestone "{{MILESTONE}}" is closed. Check that the result holds together. You are on the latest commit of the default branch. Change no file.
 
 Goal: either a list of defects to fix, or a report the owner can sign off.
 
