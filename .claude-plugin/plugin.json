@@ -1,0 +1,6 @@
+{
+  "name": "ai-workflow",
+  "version": "0.1.0",
+  "author": { "name": "Luís F" },
+  "description": "Issue-driven autonomous workflow: runner scripts, agent prompts, and the hooks that go with them (300-line file limit, RTK)."
+}

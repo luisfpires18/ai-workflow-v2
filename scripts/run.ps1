@@ -1,0 +1,194 @@
+# Autonomous loop over GitHub issues. Every step is a fresh agent process, so no context builds up.
+# Per issue, by size: investigation (findings, no PR) | small (implement, CI, merge) |
+# standard (implement, CI, review, fix, merge) | large (split into child issues).
+# Usage: .\scripts\run.ps1 -Repo <target repo> [-Milestone <title or number>]
+param(
+    [string]$Repo = (Get-Location).Path,
+    [string]$Milestone = '',      # only this milestone; empty = all open milestones in order
+    [int]$MaxIssues = 100,
+    [int]$TimeoutMin = 120,       # per agent session
+    [int]$RetryWaitMin = 15,      # wait between retries when a usage limit or API error stops Claude
+    [int]$MaxRetries = 60,
+    [int]$CloseoutRounds = 3      # full-suite checks per milestone before the owner is asked
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$logDir = Join-Path $root 'logs'
+New-Item -ItemType Directory -Force $logDir | Out-Null
+. (Join-Path $PSScriptRoot 'lib.ps1')
+. (Join-Path $PSScriptRoot 'review.ps1')
+
+# What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
+$tiers = @{
+    investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet' }
+    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $false; fix = 1 }
+    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $true;  fix = 2 }
+    large         = @{ prompt = 'split';           pr = $false; model = 'opus' }
+}
+
+function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
+
+# Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
+function Get-Prompt([string]$name, [hashtable]$vars) {
+    $t = Get-Content -Raw (Join-Path $root "prompts\$name.md")
+    $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')))
+    foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
+    $t
+}
+
+# One fresh Claude session. Waits and retries while a usage limit or API error stops it.
+# Returns the exit code (-1 = timed out).
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model) {
+    # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
+    $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
+    if ($model) { $cmd += " --model $model" }
+    for ($try = 0; $try -le $MaxRetries; $try++) {
+        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo
+        if ($code -eq -1) { Say "Session timed out after $TimeoutMin min."; return $code }
+        if ($code -eq 0 -and -not (Test-LimitHit $log)) { return $code }
+        Say "Claude stopped (exit $code, limit or API error). Retry in $RetryWaitMin min. Log: $log"
+        Start-Sleep -Seconds ($RetryWaitMin * 60)
+    }
+    throw "Claude still failing after $MaxRetries retries. Last log: $log"
+}
+
+function Get-Issue([int]$n) {
+    $i = gh issue view $n --json state,labels,title,body | ConvertFrom-Json
+    $i | Add-Member labelNames @($i.labels | ForEach-Object { $_.name }) -PassThru
+}
+
+function Park([int]$n, [string]$reason, [string]$logs) {
+    Say "Issue #$n parked."
+    gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
+    gh issue comment $n --body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``" | Out-Null
+}
+
+# Clean default branch. Leftovers of a timed-out session are stashed, never deleted.
+function Sync-Default {
+    if (git status --porcelain) { git stash push -u -m 'runner: leftover' | Out-Null }
+    git checkout $default | Out-Null
+    git pull --ff-only | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "git pull failed on $default" }
+}
+
+# Close an epic (a split large issue) once none of its children is open.
+function Close-FinishedEpics {
+    $open = gh issue list --state open --limit 500 --json number,body,labels | ConvertFrom-Json
+    foreach ($e in $open | Where-Object { @($_.labels | ForEach-Object { $_.name }) -contains 'epic' }) {
+        if (-not ($open | Where-Object { [string]$_.body -match "(?i)part of #$($e.number)\b" })) {
+            gh issue close $e.number --comment 'All child issues are closed.' | Out-Null
+            Say "Epic #$($e.number) complete."
+        }
+    }
+}
+
+# A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
+# then works them) or a report issue. The owner closes the milestone; the runner never does.
+$closeouts = @{}
+function Invoke-Closeouts {
+    $done = gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json |
+        Where-Object { $_.open_issues -eq 0 -and $_.closed_issues -gt 0 } |
+        Where-Object { -not $Milestone -or $_.title -eq $Milestone -or "$($_.number)" -eq $Milestone }
+    foreach ($m in $done) {
+        if (gh issue list --state all --milestone $m.title --label milestone-report --json number -q '.[].number') { continue }
+        $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]
+        if ($closeouts[$m.number] -gt $CloseoutRounds) {
+            gh issue create --milestone $m.title --label milestone-report --label needs-human --title "Milestone report: $($m.title)" `
+                --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look." | Out-Null
+            continue
+        }
+        Say "Milestone '$($m.title)': close-out check, round $($closeouts[$m.number])."
+        Sync-Default
+        $log = Join-Path $logDir ("milestone-$($m.number)-closeout-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet'
+    }
+}
+
+Push-Location $Repo
+try {
+    $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
+    if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $Repo. Run: gh repo create --source . --push" }
+    if (git status --porcelain) { throw "Uncommitted changes in $Repo. Commit or stash them first." }
+
+    foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
+                   @('risk:high', 'B60205'), @('milestone-report', '0E8A16')) {
+        gh label create $l[0] --color $l[1] --force | Out-Null
+    }
+    # A crashed run leaves wip behind. One runner per repo, so any wip is stale.
+    gh issue list --state open --label wip --json number -q '.[].number' | ForEach-Object { gh issue edit $_ --remove-label wip | Out-Null }
+
+    for ($n = 0; $n -lt $MaxIssues; $n++) {
+        Close-FinishedEpics
+        Invoke-Closeouts
+        $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone
+        if (-not $issue) { Say 'No ready issues. Done.'; break }
+        $info = Get-Issue $issue
+        Say "=== Issue #$issue $($info.title) ==="
+        $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $issueText = "$($info.title)`n`n$($info.body)"
+
+        $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:'
+        if (-not $tiers.ContainsKey("$size")) {
+            $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku'
+            $size = Get-Result "$base-triage.log" 'SIZE'
+            if (-not $tiers.ContainsKey("$size")) { $size = 'standard' }
+            gh label create "size:$size" --color C5DEF5 --force | Out-Null
+            gh issue edit $issue --add-label "size:$size" | Out-Null
+            if ((Get-Result "$base-triage.log" 'RISK') -eq 'high') { gh issue edit $issue --add-label 'risk:high' | Out-Null; $info.labelNames += 'risk:high' }
+        }
+        $tier = $tiers[$size]
+        $model = $tier.model
+        $label = $info.labelNames | Where-Object { $_ -like 'model:*' } | Select-Object -First 1
+        if ($label) { $model = $label.Substring(6) }
+        Say "Size: $size"
+
+        Sync-Default
+        gh issue edit $issue --add-label wip | Out-Null
+        $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model
+
+        $info2 = Get-Issue $issue
+        $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
+        $reason = ''                                             # non-empty = the runner parks the issue
+        $stop = $info2.labelNames -contains 'needs-human'        # the agent parked it itself
+        if (-not $stop -and -not $pr -and $info2.state -eq 'OPEN' -and -not ($info2.labelNames -contains 'epic')) {
+            $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
+        }
+
+        for ($round = 0; $pr -and -not $stop -and -not $reason; $round++) {
+            $findings = ''; $reviewer = 'nobody (small task)'
+
+            # CI, if the repo has any. shortcut: waits as long as CI runs; add a timeout if CI can hang.
+            Start-Sleep -Seconds 20
+            $ci = cmd /c "gh pr checks $pr --watch 2>&1"
+            if ($LASTEXITCODE -ne 0 -and "$ci" -notmatch 'no checks reported') { $findings = "CI checks failed:`n" + ($ci -join "`n") }
+
+            if (-not $findings -and $tier.review) {
+                $r = Get-Review $issue $pr $issueText "$base-review$round"
+                $reviewer = $r.reviewer
+                Say "Review round $round by ${reviewer}: $($r.verdict)"
+                if ($r.verdict -eq 'reject') { $findings = Get-LogTail $r.log }
+                elseif ($r.verdict -ne 'accept') { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
+            }
+
+            if (-not $findings) {
+                if ($info.labelNames -contains 'risk:high') {
+                    gh issue edit $issue --remove-label wip --add-label needs-human | Out-Null
+                    gh issue comment $issue --body "PR #$pr passed CI and review by $reviewer. High risk: the owner merges it." | Out-Null
+                    Say "Issue #$issue waits for owner approval."
+                    break
+                }
+                gh pr merge $pr --squash --delete-branch | Out-Null
+                if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
+                gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round." | Out-Null
+                Say "Issue #$issue merged."
+                break
+            }
+            if ($round -ge $tier.fix) { $reason = "PR #$pr was still rejected after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
+
+            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $model
+            $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
+        }
+
+        if ($reason) { Park $issue $reason $base } else { gh issue edit $issue --remove-label wip | Out-Null }
+    }
+} finally { Pop-Location }

@@ -1,0 +1,18 @@
+You work unattended on GitHub issue #{{ISSUE}} in this repository.
+
+Goal: a pull request from branch `issue-{{ISSUE}}` that meets every acceptance criterion of the issue.
+
+Done when:
+- the branch is pushed and a PR against the default branch is open (continue the branch and PR if an earlier run left them);
+- the PR body has `Closes #{{ISSUE}}`, what changed, how you verified it, and each decision you took with its reason;
+- the project's tests, lint and build pass, and new logic has a test.
+
+Context: `gh issue view {{ISSUE}} --comments`, the milestone description, the repo's CLAUDE.md or README. You start on the up-to-date default branch.
+
+Guidance:
+- Prefer the repo's existing code and conventions over new ones.
+- Plan first when the approach is not obvious. Commit after each working step, so an interrupted run can continue.
+- Aim for files of about 300 lines; split a file that has two jobs.
+- Verify the way a user would, not only with unit tests, and say how.
+
+{{RULES}}

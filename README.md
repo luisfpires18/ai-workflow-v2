@@ -1,0 +1,75 @@
+# ai-workflow-v2
+
+You write GitHub milestones and issues. A script loop implements, reviews, merges and closes them.
+
+There is no master session. `scripts/run.ps1` starts a fresh, lean agent process for every step (about 8k tokens at start: no user CLAUDE.md, plugins, hooks, skills or MCP servers), so context never builds up and nothing asks for permission.
+
+## Flow
+
+```
+run.ps1, per issue (order: milestone due date, then issue number; "Depends on #N" respected):
+  triage          only without a size label: haiku picks size and risk
+  investigation   findings as an issue comment, follow-up issues, close. No PR.
+  small           implement -> CI -> merge
+  standard        implement -> CI -> review -> fix (max 2) -> merge
+  large           split into child issues ("Part of #N"); the parent becomes an epic and closes with its children
+then, per milestone with no open issue left:
+  close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
+```
+
+- **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
+- **Rejected** after the fix rounds, timed out, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
+- **High risk** (`risk:high`): CI and review run, then the owner merges.
+- **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
+- **Small change without an issue**: ask Claude in a normal session. The runner is for issues.
+
+## Hard rules
+
+Enforced by the script, not by prose:
+- Only the runner merges, and only after CI and (standard) an accepted review.
+- The runner never closes a milestone and never merges a `risk:high` PR.
+- Leftover work is stashed, never deleted.
+
+Given to every agent ([prompts/rules.md](prompts/rules.md)):
+- No merge, no push to the default branch.
+- No secrets in commits; no deleted or weakened tests.
+- Owner only: production deploys, repo settings, deleting branches or releases.
+- Blocked on a human decision: comment the question, label `needs-human`, stop.
+
+Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, files of about 300 lines, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
+
+## Writing issues
+
+Title says what. Body says why and lists acceptance criteria. Shared context goes in the milestone description or the target repo's `CLAUDE.md` (keep it short; agents read it on demand).
+
+Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`.
+
+## Run
+
+Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The target repo needs a GitHub remote and a clean working tree.
+
+```powershell
+.\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
+```
+
+Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `logs/`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
+
+## Plugin and hooks
+
+The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. Hooks exist only where the plugin is enabled, and there are two:
+
+| Hook | Event | What it does |
+|---|---|---|
+| `hooks/file_size.py` | PreToolUse `Write\|Edit` | Hard stop at 600 lines for files people read. Data and scene files are exempt. |
+| `rtk hook claude` | PreToolUse `Bash` | RTK output filter. Does nothing where `rtk` is missing. |
+
+```powershell
+claude plugin marketplace add <owner>/<repo>
+claude plugin install ai-workflow@ai-workflow
+```
+
+After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. Runner sessions do not load plugin hooks.
+
+## Security
+
+Agents run with `--permission-mode bypassPermissions`. Anyone who can write an issue on the repo can steer them: keep the repo private or restrict who can open issues. Reviewers run read-only.

@@ -1,0 +1,38 @@
+# Helpers for run.ps1. Works on Windows PowerShell 5.1.
+
+# Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
+# Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
+function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir) {
+    $in = [IO.Path]::GetTempFileName()
+    [IO.File]::WriteAllText($in, $Prompt, (New-Object Text.UTF8Encoding $false))
+    try {
+        $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
+            -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
+        $null = $p.Handle   # without this, ExitCode is empty on PowerShell 5.1
+        if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+            taskkill /T /F /PID $p.Id | Out-Null
+            return -1
+        }
+        return $p.ExitCode
+    } finally { Remove-Item $in -ErrorAction SilentlyContinue }
+}
+
+# Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.
+function Get-Result([string]$Log, [string]$Key) {
+    if (-not (Test-Path $Log)) { return '' }
+    $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + $Key + ':\s*([\w-]+)') | Select-Object -Last 1
+    if ($m) { $m.Matches[0].Groups[1].Value.ToLower() } else { '' }
+}
+
+# True when the end of the log looks like a usage or rate limit, or an API outage.
+function Test-LimitHit([string]$Log) {
+    if (-not (Test-Path $Log)) { return $false }
+    $tail = (Get-Content $Log -Tail 30) -join "`n"
+    $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|overloaded|API Error'
+}
+
+function Get-LogTail([string]$Log, [int]$Chars = 6000) {
+    if (-not (Test-Path $Log)) { return '' }
+    $t = Get-Content -Raw $Log
+    if ($t.Length -gt $Chars) { $t.Substring($t.Length - $Chars) } else { $t }
+}
