@@ -3,6 +3,8 @@
 Dry run by default: prints what it would do and changes nothing.
     python scripts/reset_v1.py            # show the plan
     python scripts/reset_v1.py --apply    # do it
+    python scripts/reset_v1.py --drop-rtk --apply   # after installing the plugin: also drop the
+                                                    # settings.json copy of "rtk hook claude" (the plugin has one)
 
 Nothing is deleted. Removed files are moved to ~/.claude-reset-backup-<date>, next to copies of
 the original settings.json and CLAUDE.md. Plugins, MCP servers, skills and permissions are not touched.
@@ -14,8 +16,9 @@ import shutil
 import sys
 
 APPLY = "--apply" in sys.argv
+DROP_RTK = "--drop-rtk" in sys.argv
 C = os.path.expanduser(os.path.join("~", ".claude"))
-BAK = os.path.expanduser(os.path.join("~", ".claude-reset-backup-" + datetime.date.today().isoformat()))
+BAK = os.path.expanduser(os.path.join("~", ".claude-reset-backup-" + datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")))
 OLD_FILES = ["agents/wf-asset.md", "agents/wf-coder.md", "agents/wf-planner.md", "agents/wf-reviewer.md",
              "agents/wf-tester.md", "ai-workflow-machine.json", "ai-workflow-backups",
              "settings.json.bak", "settings.json.pre-jarvis"]
@@ -29,6 +32,9 @@ def is_old(line):
 def main():
     settings_path = os.path.join(C, "settings.json")
     claude_md = os.path.join(C, "CLAUDE.md")
+    if not os.path.exists(settings_path):
+        print("No", settings_path, "on this machine: no user-level hooks to clean.")
+        return
     with open(settings_path, encoding="utf-8") as fh:
         settings = json.load(fh)
 
@@ -42,7 +48,7 @@ def main():
             for hook in group.get("hooks", []):
                 cmd = hook.get("command", "")
                 label = f"{event} [{group.get('matcher', '')}] {cmd[-70:]}"
-                if "ai-workflow" in cmd.replace("\\", "/"):
+                if "ai-workflow" in cmd.replace("\\", "/") or (DROP_RTK and cmd.strip() == "rtk hook claude"):
                     removed.append(label)
                 else:
                     keep.append(hook)
@@ -76,7 +82,7 @@ def main():
         print("\nNothing changed. Run again with --apply to do it.")
         return
 
-    os.makedirs(BAK, exist_ok=False)  # refuses to overwrite a backup made earlier today
+    os.makedirs(BAK, exist_ok=False)
     shutil.copy2(settings_path, os.path.join(BAK, "settings.json"))
     if lines:
         shutil.copy2(claude_md, os.path.join(BAK, "CLAUDE.md"))
