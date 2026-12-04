@@ -12,11 +12,13 @@ param(
     [int]$CloseoutRounds = 3      # full-suite checks per milestone before the owner is asked
 )
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8   # gh prints UTF-8; without this, accents in issue text break
 $root = Split-Path $PSScriptRoot -Parent
 $logDir = Join-Path $root 'logs'
 New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'review.ps1')
+. (Join-Path $PSScriptRoot 'gates.ps1')
 
 # What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
 $tiers = @{
@@ -38,9 +40,14 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
 
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it.
 # Returns the exit code (-1 = timed out).
-function Invoke-Claude([string]$prompt, [string]$log, [string]$model) {
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [switch]$ProjectTools) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
+    # Work sessions in a project that ships its own tool setup get exactly that setup, nothing from the user level.
+    if ($ProjectTools -and (Test-Path (Join-Path $Repo '.claude\settings.json'))) {
+        $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --strict-mcp-config --no-chrome'
+        if (Test-Path (Join-Path $Repo '.mcp.json')) { $cmd += ' --mcp-config .mcp.json' }
+    }
     if ($model) { $cmd += " --model $model" }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo
@@ -60,7 +67,10 @@ function Get-Issue([int]$n) {
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "Issue #$n parked."
     gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
-    gh issue comment $n --body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``" | Out-Null
+    $file = [IO.Path]::GetTempFileName()   # body from a file: quotes in findings break a command-line argument
+    [IO.File]::WriteAllText($file, "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``")
+    gh issue comment $n --body-file $file | Out-Null
+    Remove-Item $file
 }
 
 # Clean default branch. Leftovers of a timed-out session are stashed, never deleted.
@@ -100,7 +110,7 @@ function Invoke-Closeouts {
         Say "Milestone '$($m.title)': close-out check, round $($closeouts[$m.number])."
         Sync-Default
         $log = Join-Path $logDir ("milestone-$($m.number)-closeout-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet'
+        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' -ProjectTools
     }
 }
 
@@ -127,7 +137,19 @@ try {
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $issueText = "$($info.title)`n`n$($info.body)"
 
+        # Issue lint: no acceptance criteria, no work.
+        if (-not (Test-HasCriteria $info.body) -and -not ($info.labelNames -contains 'size:investigation')) {
+            Park $issue 'The issue has no acceptance criteria. Add them, then remove the `needs-human` label.' $base
+            continue
+        }
+
+        # Size and risk: label first, then the issue form's own fields, then triage.
         $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:'
+        if (-not $size) {
+            $size = (Get-BodyField $info.body 'Size').ToLower()
+            if ((Get-BodyField $info.body 'Type') -match '(?i)investigation') { $size = 'investigation' }
+            if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
+        }
         if (-not $tiers.ContainsKey("$size")) {
             $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku'
             $size = Get-Result "$base-triage.log" 'SIZE'
@@ -144,7 +166,7 @@ try {
 
         Sync-Default
         gh issue edit $issue --add-label wip | Out-Null
-        $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model
+        $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model -ProjectTools
 
         $info2 = Get-Issue $issue
         $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
@@ -157,10 +179,14 @@ try {
         for ($round = 0; $pr -and -not $stop -and -not $reason; $round++) {
             $findings = ''; $reviewer = 'nobody (small task)'
 
+            $findings = Invoke-Checks $issue "$base-checks$round.log"
+
             # CI, if the repo has any. shortcut: waits as long as CI runs; add a timeout if CI can hang.
-            Start-Sleep -Seconds 20
-            $ci = cmd /c "gh pr checks $pr --watch 2>&1"
-            if ($LASTEXITCODE -ne 0 -and "$ci" -notmatch 'no checks reported') { $findings = "CI checks failed:`n" + ($ci -join "`n") }
+            if (-not $findings) {
+                Start-Sleep -Seconds 20
+                $ci = cmd /c "gh pr checks $pr --watch 2>&1"
+                if ($LASTEXITCODE -ne 0 -and "$ci" -notmatch 'no checks reported') { $findings = "CI checks failed:`n" + ($ci -join "`n") }
+            }
 
             if (-not $findings -and $tier.review) {
                 $r = Get-Review $issue $pr $issueText "$base-review$round"
@@ -185,7 +211,7 @@ try {
             }
             if ($round -ge $tier.fix) { $reason = "PR #$pr was still rejected after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
 
-            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $model
+            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $model -ProjectTools
             $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
         }
 

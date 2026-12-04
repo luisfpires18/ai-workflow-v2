@@ -18,7 +18,20 @@ try {
     $milestones | Sort-Object @{ e = { if ($_.due_on) { [datetime]$_.due_on } else { [datetime]::MaxValue } } }, number |
         ForEach-Object { $rank[[int]$_.number] = $r++ }
 
+    # A milestone description may list order and dependencies (v1 format):
+    #   1. #328 Title (depends on: #325, #331)
+    $taskRank = @{}; $taskDeps = @{}
+    foreach ($ms in $milestones) {
+        $k = 0
+        foreach ($t in [regex]::Matches([string]$ms.description, '(?m)^\s*\d+\.\s+#(\d+)\b.*?(?:\(depends on:\s*([^)]*)\))?\s*$')) {
+            $id = [int]$t.Groups[1].Value
+            $taskRank[$id] = $k++
+            $taskDeps[$id] = @([regex]::Matches($t.Groups[2].Value, '#(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
+        }
+    }
+
     $candidates = $issues | Where-Object {
+        foreach ($dep in $taskDeps[[int]$_.number]) { if ($open[$dep]) { return $false } }
         if ($Milestone -and -not ($_.milestone -and ($_.milestone.title -eq $Milestone -or "$($_.milestone.number)" -eq $Milestone))) { return $false }
         $names = @($_.labels | ForEach-Object { $_.name })
         if ($names | Where-Object { $skip -contains $_ }) { return $false }
@@ -26,7 +39,8 @@ try {
             if ($open[[int]$m.Groups[2].Value]) { return $false }
         }
         $true
-    } | Sort-Object @{ e = { if ($_.milestone -and $rank.ContainsKey([int]$_.milestone.number)) { $rank[[int]$_.milestone.number] } else { [int]::MaxValue } } }, number
+    } | Sort-Object @{ e = { if ($_.milestone -and $rank.ContainsKey([int]$_.milestone.number)) { $rank[[int]$_.milestone.number] } else { [int]::MaxValue } } },
+        @{ e = { if ($taskRank.ContainsKey([int]$_.number)) { $taskRank[[int]$_.number] } else { [int]::MaxValue } } }, number
 
     if ($candidates) { @($candidates)[0].number }
 } finally { Pop-Location }

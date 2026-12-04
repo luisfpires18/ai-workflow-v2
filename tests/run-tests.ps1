@@ -28,7 +28,32 @@ $global:issuesJson = '[{"number":7,"body":"","labels":[{"name":"blocked"}],"mile
 Check 'nothing ready' (Next) ''
 $global:issuesJson = '[]'
 Check 'no issues' (Next) ''
+# milestone description gives order and dependencies (v1 format)
+$global:milestonesJson = '[{"number":2,"title":"Sooner","due_on":"2027-01-01T00:00:00Z","description":"## Tasks\n1. #9 [X-2] Second by number, first by list (depends on: None)\n1. #8 [X-1] Needs nine (depends on: #9)\n1. #7 [X-0] Last"}]'
+$global:issuesJson = '[
+ {"number":7,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
+ {"number":8,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
+ {"number":9,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}}
+]'
+Check 'task list order beats issue number' (Next) 9
+$global:issuesJson = '[
+ {"number":7,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
+ {"number":8,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
+ {"number":9,"body":"","labels":[{"name":"needs-human"}],"milestone":{"number":2,"title":"Sooner"}}
+]'
+Check 'task waits for its listed dependency' (Next) 7
 Remove-Item function:gh
+
+# --- gates.ps1 ---
+. (Join-Path $scripts 'gates.ps1')
+$form = "### Type`n`nImplementation`n`n### Size`n`nStandard`n`n### Risk`n`nHigh`n`n### Acceptance criteria`n`n- [ ] It works`n"
+Check 'form field: size' (Get-BodyField $form 'Size') 'Standard'
+Check 'form field: missing' (Get-BodyField $form 'Budget') ''
+Check 'form field: empty answer' (Get-BodyField "### Size`n`n_No response_`n" 'Size') ''
+Check 'lint: checkbox criteria pass' (Test-HasCriteria $form) $true
+Check 'lint: plain heading with text passes' (Test-HasCriteria "Acceptance criteria:`nThe page loads") $true
+Check 'lint: no criteria fails' (Test-HasCriteria "Please make it better") $false
+Check 'lint: empty criteria section fails' (Test-HasCriteria "### Acceptance criteria`n`n### Test command`n`nmake test") $false
 
 # --- lib.ps1 ---
 $log = Join-Path $env:TEMP "wf-test-$PID.log"
@@ -66,12 +91,40 @@ Check 'hook: long file may be edited without growing' (Hook @{ file_path = $big;
 Check 'hook: long file may not grow' (Hook @{ file_path = $big; old_string = 'line5'; new_string = "a`nb" }) 2
 Remove-Item $big
 
+# checks gate against a throwaway local repo (no GitHub)
+$tmp = Join-Path $env:TEMP "wf-gate-$PID"; $Repo = Join-Path $tmp 'work'; $default = 'master'; $TimeoutMin = 1
+New-Item -ItemType Directory -Force $tmp | Out-Null
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'   # git reports progress on stderr
+cmd /c "git init -q --bare -b master `"$tmp\origin.git`" 2>nul"
+cmd /c "git clone -q `"$tmp\origin.git`" `"$Repo`" 2>nul"
+Push-Location $Repo
+New-Item -ItemType Directory .ai | Out-Null
+function Commit([string]$branch, [string]$checks) {
+    cmd /c "git checkout -q -B $branch 2>nul"
+    [IO.File]::WriteAllText("$Repo\.ai\checks.sh", $checks)
+    cmd /c "git add -A 2>nul & git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x 2>nul & git push -q -f -u origin $branch 2>nul"
+}
+Commit 'master' "echo checks ok`nexit 0`n"
+cmd /c "git checkout -q -B issue-1 2>nul & git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work 2>nul & git push -q -u origin issue-1 2>nul"
+Check 'gate: passing checks' (Invoke-Checks 1 "$tmp\c1.log") ''
+cmd /c "git checkout -q master 2>nul"
+Commit 'issue-2' "exit 0`n# weakened`n"
+Check 'gate: PR that edits checks.sh is refused' ((Invoke-Checks 2 "$tmp\c2.log") -match 'changes `.ai/checks.sh`') $true
+cmd /c "git checkout -q master 2>nul"
+Commit 'master' "echo boom`nexit 3`n"
+cmd /c "git checkout -q -B issue-3 2>nul & git push -q -u origin issue-3 2>nul"
+Check 'gate: failing checks reported' ((Invoke-Checks 3 "$tmp\c3.log") -match 'exit code 3[\s\S]*boom') $true
+Pop-Location
+$ErrorActionPreference = $prev
+
 # --- run.ps1 parses ---
 $errs = $null
 $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$errs)
 Check 'run.ps1 has no syntax errors' $errs.Count 0
 $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'review.ps1'), [ref]$null, [ref]$errs)
 Check 'review.ps1 has no syntax errors' $errs.Count 0
+$null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'gates.ps1'), [ref]$null, [ref]$errs)
+Check 'gates.ps1 has no syntax errors' $errs.Count 0
 $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''

@@ -7,16 +7,18 @@ There is no master session. `scripts/run.ps1` starts a fresh, lean agent process
 ## Flow
 
 ```
-run.ps1, per issue (order: milestone due date, then issue number; "Depends on #N" respected):
+run.ps1, per issue (order: milestone due date, then the milestone's "## Tasks" list or issue number; dependencies respected):
+  lint            no acceptance criteria: parked before any work
   triage          only without a size label: haiku picks size and risk
   investigation   findings as an issue comment, follow-up issues, close. No PR.
-  small           implement -> CI -> merge
-  standard        implement -> CI -> review -> fix (max 2) -> merge
+  small           implement -> checks -> CI -> merge
+  standard        implement -> checks -> CI -> review -> fix (max 2) -> merge
   large           split into child issues ("Part of #N"); the parent becomes an epic and closes with its children
 then, per milestone with no open issue left:
   close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
 ```
 
+- **Checks** are the project's `.ai/checks.sh`, run by the runner on the PR branch. A PR that edits that file fails. No such file: skipped.
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
 - **Rejected** after the fix rounds, timed out, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
 - **High risk** (`risk:high`): CI and review run, then the owner merges.
@@ -26,7 +28,8 @@ then, per milestone with no open issue left:
 ## Hard rules
 
 Enforced by the script, not by prose:
-- Only the runner merges, and only after CI and (standard) an accepted review.
+- An issue without acceptance criteria is parked, not worked.
+- Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - The runner never closes a milestone and never merges a `risk:high` PR.
 - Leftover work is stashed, never deleted.
 
@@ -42,7 +45,11 @@ Everything else is guidance the agent weighs: reuse existing code, plan when the
 
 Title says what. Body says why and lists acceptance criteria. Shared context goes in the milestone description or the target repo's `CLAUDE.md` (keep it short; agents read it on demand).
 
-Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`.
+Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`. Issue-form fields `### Size`, `### Type` and `### Risk` are read too.
+
+Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.
+
+**Project tools.** A target repo with its own `.claude/settings.json` (and `.mcp.json`) gets exactly those plugins and MCP servers in work sessions, and nothing from the user level. Triage and review sessions always start bare. A repo without it runs bare throughout.
 
 ## Run
 

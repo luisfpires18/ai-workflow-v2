@@ -14,5 +14,7 @@ Guidance:
 - Plan first when the approach is not obvious. Commit after each working step, so an interrupted run can continue.
 - Aim for files of about 300 lines; split a file that has two jobs.
 - Verify the way a user would, not only with unit tests, and say how.
+- If the repo has `.ai/checks.sh`, the runner runs it on your PR; run it yourself first. Do not edit it.
+- If the repo pins tool packages (`Tools/*.ref`), do asset, image and audio work through those CLIs.
 
 {{RULES}}
