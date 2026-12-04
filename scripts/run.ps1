@@ -96,7 +96,8 @@ function Close-FinishedEpics {
 # then works them) or a report issue. The owner closes the milestone; the runner never does.
 $closeouts = @{}
 function Invoke-Closeouts {
-    $done = gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json |
+    # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
+    $done = (gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json) |
         Where-Object { $_.open_issues -eq 0 -and $_.closed_issues -gt 0 } |
         Where-Object { -not $Milestone -or $_.title -eq $Milestone -or "$($_.number)" -eq $Milestone }
     foreach ($m in $done) {
