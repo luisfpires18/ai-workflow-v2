@@ -2,6 +2,7 @@
 # Per issue, by size: investigation (findings, no PR) | small (implement, CI, merge) |
 # standard (implement, CI, review, fix, merge) | large (split into child issues).
 # Usage: .\scripts\run.ps1 -Repo <target repo> [-Milestone <title or number>]
+#        .\scripts\run.ps1 -Repo <target repo> -Issue <number> [-Size small|standard|large|investigation]
 param(
     [string]$Repo = (Get-Location).Path,
     [string]$Milestone = '',      # only this milestone; empty = all open milestones in order
@@ -9,7 +10,9 @@ param(
     [int]$TimeoutMin = 120,       # per agent session
     [int]$RetryWaitMin = 15,      # wait between retries when a usage limit or API error stops Claude
     [int]$MaxRetries = 60,
-    [int]$CloseoutRounds = 3      # full-suite checks per milestone before the owner is asked
+    [int]$CloseoutRounds = 3,     # full-suite checks per milestone before the owner is asked
+    [int]$Issue = 0,              # work exactly this issue instead of picking the next ready one
+    [string]$Size = ''            # with -Issue: force the size instead of reading it from the issue
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # gh prints UTF-8; without this, accents in issue text break
@@ -28,6 +31,10 @@ $tiers = @{
     standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $true;  fix = 2 }
     large         = @{ prompt = 'split';           pr = $false; model = 'opus' }
 }
+
+if ($Size -and -not $Issue) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
+if ($Size -and -not $tiers.ContainsKey($Size.ToLower())) { throw "Unknown size '$Size'. Use: $($tiers.Keys -join ', ')." }
+if ($Issue) { $MaxIssues = 1 }
 
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 
@@ -131,9 +138,15 @@ try {
 
     for ($n = 0; $n -lt $MaxIssues; $n++) {
         Close-FinishedEpics
-        Invoke-Closeouts
-        $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone
-        if (-not $issue) { Say 'No ready issues. Done.'; break }
+        if ($Issue) {
+            $issue = $Issue
+            if ((Get-Issue $issue).state -ne 'OPEN') { Say "Issue #$issue is not open."; break }
+            gh issue edit $issue --remove-label needs-human | Out-Null   # asking for it by number is the owner's go-ahead
+        } else {
+            Invoke-Closeouts
+            $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone
+            if (-not $issue) { Say 'No ready issues. Done.'; break }
+        }
         $info = Get-Issue $issue
         Say "=== Issue #$issue $($info.title) ==="
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -145,13 +158,15 @@ try {
             continue
         }
 
-        # Size and risk: label first, then the issue form's own fields, then triage.
-        $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:'
+        # Size: forced by -Size, else from the issue itself (label, then form field), else triage.
+        $size = $Size.ToLower()
+        if (-not $size) { $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:' }
         if (-not $size) {
             $size = (Get-BodyField $info.body 'Size').ToLower()
             if ((Get-BodyField $info.body 'Type') -match '(?i)investigation') { $size = 'investigation' }
-            if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
         }
+        # Risk always comes from the issue; a forced size never lowers it.
+        if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
         if (-not $tiers.ContainsKey("$size")) {
             $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku'
             $size = Get-Result "$base-triage.log" 'SIZE'
