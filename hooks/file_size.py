@@ -7,7 +7,7 @@ import json
 import os
 import sys
 
-LIMIT = 600  # hard stop; the guidance in the prompts is about 300
+LIMIT = 600  # hard stop
 # Data and generated files are exempt; the limit is for files people read.
 SKIP = {".json", ".lock", ".csv", ".svg", ".log", ".unity", ".prefab", ".meta", ".asset", ".tscn", ".tres"}
 

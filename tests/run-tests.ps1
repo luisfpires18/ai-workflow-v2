@@ -136,4 +136,9 @@ $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
 
+# --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
+Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
+Check 'budget: at most 2 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 2) $true
+Check 'budget: scripts and prompts at most 920 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 920) $true
+
 if ($fail) { Write-Host "$fail failed"; exit 1 } else { Write-Host 'all passed' }

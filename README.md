@@ -34,7 +34,7 @@ Enforced by the script, not by prose:
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - The runner never closes a milestone and never merges a `risk:high` PR.
-- The runner never works in your folder. It creates a git worktree under `%LOCALAPPDATA%i-workflow\worktrees\<repo>`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
+- The runner never works in your folder. It creates a git worktree under `%LOCALAPPDATA%\ai-workflow\worktrees\<repo>`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
 Given to every agent ([prompts/rules.md](prompts/rules.md)):
@@ -43,7 +43,7 @@ Given to every agent ([prompts/rules.md](prompts/rules.md)):
 - Owner only: production deploys, repo settings, deleting branches or releases.
 - Blocked on a human decision: comment the question, label `needs-human`, stop.
 
-Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, files of about 300 lines, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
+Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Writing issues
 
@@ -71,7 +71,7 @@ One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size smal
 
 **Size** comes from the issue itself: its `size:` label, then its `### Size` form field. Triage runs only when the issue says nothing. `-Size` overrides for that one run. Risk always comes from the issue.
 
-Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%i-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
+Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
 
 ## Plugin and hooks
 

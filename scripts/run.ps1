@@ -228,11 +228,13 @@ try {
 
             $findings = Invoke-Checks $issue "$base-checks$round.log"
 
-            # CI, if the repo has any. shortcut: waits as long as CI runs; add a timeout if CI can hang.
+            # CI, if the repo has any.
             if (-not $findings) {
                 Start-Sleep -Seconds 20
-                $ci = cmd /c "gh pr checks $pr --watch 2>&1"
-                if ($LASTEXITCODE -ne 0 -and "$ci" -notmatch 'no checks reported') { $findings = "CI checks failed:`n" + ($ci -join "`n") }
+                $code = Invoke-Agent "gh pr checks $pr --watch" '' "$base-ci$round.log" ($TimeoutMin * 60) $Repo
+                if ($code -eq -1) { $reason = "CI for PR #$pr did not finish in $TimeoutMin min."; break }
+                $ci = Get-LogTail "$base-ci$round.log"
+                if ($code -ne 0 -and $ci -notmatch 'no checks reported') { $findings = "CI checks failed:`n$ci" }
             }
 
             if (-not $findings -and $tier.review) {
