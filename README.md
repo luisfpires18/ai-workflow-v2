@@ -59,11 +59,13 @@ Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
 ```
 
-Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `logs/`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
+From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues). The session only launches the script.
+
+Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%i-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
 
 ## Plugin and hooks
 
-The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. Hooks exist only where the plugin is enabled, and there are two:
+The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run` command and two hooks, which exist only where the plugin is enabled:
 
 | Hook | Event | What it does |
 |---|---|---|

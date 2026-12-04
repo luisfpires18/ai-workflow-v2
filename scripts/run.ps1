@@ -14,7 +14,8 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # gh prints UTF-8; without this, accents in issue text break
 $root = Split-Path $PSScriptRoot -Parent
-$logDir = Join-Path $root 'logs'
+# Outside the plugin folder, which is replaced on every plugin update.
+$logDir = Join-Path $env:LOCALAPPDATA ("ai-workflow\logs\" + (Split-Path (Resolve-Path $Repo) -Leaf))
 New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'review.ps1')
