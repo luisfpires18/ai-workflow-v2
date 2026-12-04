@@ -28,6 +28,13 @@ $global:issuesJson = '[{"number":7,"body":"","labels":[{"name":"blocked"}],"mile
 Check 'nothing ready' (Next) ''
 $global:issuesJson = '[]'
 Check 'no issues' (Next) ''
+# issue-form field with several dependencies: the second one is still open
+$global:issuesJson = '[
+ {"number":20,"body":"### Depends on\n\n#99 #21\n","labels":[],"milestone":null},
+ {"number":21,"body":"### Depends on\n\n_No response_\n","labels":[],"milestone":null}
+]'
+Check 'every listed dependency counts' (Next) 21
+
 # milestone description gives order and dependencies (v1 format)
 $global:milestonesJson = '[{"number":2,"title":"Sooner","due_on":"2027-01-01T00:00:00Z","description":"## Tasks\n1. #9 [X-2] Second by number, first by list (depends on: None)\n1. #8 [X-1] Needs nine (depends on: #9)\n1. #7 [X-0] Last"}]'
 $global:issuesJson = '[

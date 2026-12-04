@@ -51,10 +51,11 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
 function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [switch]$ProjectTools) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
-    # Work sessions in a project that ships its own tool setup get exactly that setup, nothing from the user level.
+    # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
+    # its .mcp.json, and the account's connectors minus the project's deniedMcpServers. No user settings.
+    # Not --strict-mcp-config here: it also removes connectors (LorEvolve and the like).
     if ($ProjectTools -and (Test-Path (Join-Path $Repo '.claude\settings.json'))) {
-        $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --strict-mcp-config --no-chrome'
-        if (Test-Path (Join-Path $Repo '.mcp.json')) { $cmd += ' --mcp-config .mcp.json' }
+        $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($model) { $cmd += " --model $model" }
     for ($try = 0; $try -le $MaxRetries; $try++) {

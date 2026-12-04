@@ -4,7 +4,7 @@ Goal: a pull request from branch `issue-{{ISSUE}}` that meets every acceptance c
 
 Done when:
 - the branch is pushed and a PR against the default branch is open (continue the branch and PR if an earlier run left them);
-- the PR body has `Closes #{{ISSUE}}`, what changed, how you verified it, and each decision you took with its reason;
+- the PR body has `Closes #{{ISSUE}}`, what changed, how you verified it, and each decision you took with its reason (use the repo's pull request template if it has one);
 - the project's tests, lint and build pass, and new logic has a test.
 
 Context: `gh issue view {{ISSUE}} --comments`, the milestone description, the repo's CLAUDE.md or README. You start on the up-to-date default branch.

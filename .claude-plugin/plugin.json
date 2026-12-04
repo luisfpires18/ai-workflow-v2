@@ -1,6 +1,6 @@
 {
   "name": "ai-workflow",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": { "name": "Luís F" },
   "description": "Issue-driven autonomous workflow: the /ai-workflow:run and /ai-workflow:issue commands, runner scripts, agent prompts, and the hooks that go with them (300-line file limit, RTK)."
 }

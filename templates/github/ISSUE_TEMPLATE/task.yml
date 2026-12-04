@@ -1,0 +1,55 @@
+name: Task
+description: One outcome, one pull request. Write it for an agent that cannot ask you anything.
+body:
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      description: Investigation = research or a decision; the answer is a comment, not code.
+      options: [Implementation, Investigation]
+    validations: {required: true}
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      description: Small = one obvious change, no review. Standard = implement, then independent review. Large = gets split into child issues first.
+      options: [Small, Standard, Large]
+      default: 1
+    validations: {required: true}
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Risk
+      description: High = a mistake is costly or hard to undo (saves, auth, payments, migrations, deleting data, deploy config). High waits for you to merge.
+      options: [Low, Medium, High]
+    validations: {required: true}
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What is true when this is done, and why it matters. One to three sentences.
+    validations: {required: true}
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: One observable check per box. The agent is done when all are true; the reviewer rejects if one is not. "It works" is not a check.
+      value: |
+        - [ ]
+        - [ ] Tests cover the new behaviour
+    validations: {required: true}
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What must not change. Leave empty if nothing needs protecting.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Decisions already made, files or docs to follow, providers or budget for assets, hints. Leave empty if the goal says it all.
+  - type: input
+    id: depends-on
+    attributes:
+      label: Depends on
+      description: Issues that must be closed first, for example "#12 #15". Leave empty if none.

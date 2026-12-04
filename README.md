@@ -45,6 +45,8 @@ Everything else is guidance the agent weighs: reuse existing code, plan when the
 
 Title says what. Body says why and lists acceptance criteria. Shared context goes in the milestone description or the target repo's `CLAUDE.md` (keep it short; agents read it on demand).
 
+Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder. The runner reads the form's Type, Size, Risk and Depends on fields directly.
+
 Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`. Issue-form fields `### Size`, `### Type` and `### Risk` are read too.
 
 Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.

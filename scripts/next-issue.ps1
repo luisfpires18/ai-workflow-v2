@@ -35,8 +35,9 @@ try {
         if ($Milestone -and -not ($_.milestone -and ($_.milestone.title -eq $Milestone -or "$($_.milestone.number)" -eq $Milestone))) { return $false }
         $names = @($_.labels | ForEach-Object { $_.name })
         if ($names | Where-Object { $skip -contains $_ }) { return $false }
-        foreach ($m in [regex]::Matches([string]$_.body, '(?i)(depends on|blocked by)\s+#(\d+)')) {
-            if ($open[[int]$m.Groups[2].Value]) { return $false }
+        # "Depends on #12", or the issue form's "### Depends on" field holding "#12 #15".
+        foreach ($m in [regex]::Matches([string]$_.body, '(?i)(?:depends on|blocked by)[:\s]*((?:#\d+[\s,]*)+)')) {
+            foreach ($d in [regex]::Matches($m.Groups[1].Value, '#(\d+)')) { if ($open[[int]$d.Groups[1].Value]) { return $false } }
         }
         $true
     } | Sort-Object @{ e = { if ($_.milestone -and $rank.ContainsKey([int]$_.milestone.number)) { $rank[[int]$_.milestone.number] } else { [int]::MaxValue } } },
