@@ -119,7 +119,7 @@ function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
     $done = (gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json) |
         Where-Object { $_.open_issues -eq 0 -and $_.closed_issues -gt 0 } |
-        Where-Object { -not $Milestone -or $_.title -eq $Milestone -or "$($_.number)" -eq $Milestone }
+        Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') }
     foreach ($m in $done) {
         if (gh issue list --state all --milestone $m.title --label milestone-report --json number -q '.[].number') { continue }
         $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]

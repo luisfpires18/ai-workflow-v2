@@ -24,6 +24,8 @@ $global:issuesJson = '[
 Check 'earliest milestone first, skips parked and dependants of open issues' (Next) 4
 Check 'milestone filter by title' (Next 'Later') 1
 Check 'milestone filter by number' (Next '1') 1
+Check 'milestone filter by leading code' (Next 'Lat') ''
+Check 'milestone filter by title prefix word' (Next 'Sooner') 4
 $global:issuesJson = '[{"number":7,"body":"","labels":[{"name":"blocked"}],"milestone":null}]'
 Check 'nothing ready' (Next) ''
 $global:issuesJson = '[]'

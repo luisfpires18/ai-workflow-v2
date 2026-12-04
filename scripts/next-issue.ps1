@@ -30,9 +30,11 @@ try {
         }
     }
 
+    # -Milestone matches the number, the full title, or its leading code: "M13" finds "M13: Balance", not "M13.1" or "M130".
+    $msPattern = '^' + [regex]::Escape($Milestone) + '(?![\w.])'
     $candidates = $issues | Where-Object {
         foreach ($dep in $taskDeps[[int]$_.number]) { if ($open[$dep]) { return $false } }
-        if ($Milestone -and -not ($_.milestone -and ($_.milestone.title -eq $Milestone -or "$($_.milestone.number)" -eq $Milestone))) { return $false }
+        if ($Milestone -and -not ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match $msPattern))) { return $false }
         $names = @($_.labels | ForEach-Object { $_.name })
         if ($names | Where-Object { $skip -contains $_ }) { return $false }
         # "Depends on #12", or the issue form's "### Depends on" field holding "#12 #15".
