@@ -17,4 +17,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scrip
 
 Before starting, tell the user in one line what will run and on which repository. Agents started by the script run with `bypassPermissions` in that repository.
 
-When the script exits, report from its output: issues merged, issues parked (with the reason line), milestones that got a report, and where the logs are. If it fails to start (no GitHub remote, uncommitted changes, missing `gh` or `claude`), show the error line and stop; do not work around it.
+While it runs, watch its output file with the Monitor tool (re-arm it when it expires) and pass each new `[day time]` line to the user as it appears, with no comment of your own.
+
+When the script exits, stop the monitor and report from its output: issues merged, issues parked (with the reason line), milestones that got a report, and where the logs are. If it fails to start (no GitHub remote, uncommitted changes, missing `gh` or `claude`), show the error line and stop; do not work around it.

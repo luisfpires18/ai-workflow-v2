@@ -36,7 +36,6 @@ if ($Size -and -not $Issue) { throw '-Size needs -Issue: a forced size applies t
 if ($Size -and -not $tiers.ContainsKey($Size.ToLower())) { throw "Unknown size '$Size'. Use: $($tiers.Keys -join ', ')." }
 if ($Issue) { $MaxIssues = 1 }
 
-function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
 function Get-Prompt([string]$name, [hashtable]$vars) {

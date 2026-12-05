@@ -1,10 +1,13 @@
 # Helpers for run.ps1. Works on Windows PowerShell 5.1.
 
+function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
+
 # Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
 # Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
 function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir) {
+    Say ("Step: " + ([IO.Path]::GetFileNameWithoutExtension($Log) -replace '-?\d{8}-\d{6}-?', ' ').Trim())
     $in = [IO.Path]::GetTempFileName()
-    [IO.File]::WriteAllText($in, $Prompt, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
         $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
             -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
