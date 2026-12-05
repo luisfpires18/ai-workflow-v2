@@ -34,7 +34,7 @@ Enforced by the script, not by prose:
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - The runner never closes a milestone and never merges a `risk:high` PR.
-- The runner never works in your folder. It creates a git worktree under `%LOCALAPPDATA%\ai-workflow\worktrees\<repo>`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
+- The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
 Given to every agent ([prompts/rules.md](prompts/rules.md)):

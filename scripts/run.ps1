@@ -137,7 +137,7 @@ function Invoke-Closeouts {
 # The runner works in its own git worktree and removes it when the run ends. The owner's folder,
 # its branch and its uncommitted changes are never touched.
 $source = (Resolve-Path $Repo).Path
-$Repo = Join-Path $env:LOCALAPPDATA ("ai-workflow\worktrees\" + (Split-Path $source -Leaf))
+$Repo = "$source-runner"   # beside the repo: same drive, so a big repo does not fill C:
 Push-Location $source
 try {
     $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
@@ -145,7 +145,6 @@ try {
     git fetch origin --quiet
     git worktree prune
     if (-not (Test-Path $Repo)) {   # still there only after a run that was killed; it is reused, leftovers kept
-        New-Item -ItemType Directory -Force (Split-Path $Repo) | Out-Null
         git worktree add -q --detach $Repo "origin/$default"
         if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
     }
