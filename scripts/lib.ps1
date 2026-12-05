@@ -5,7 +5,8 @@ function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd H
 # Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
 # Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
 function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir) {
-    Say ("Step: " + ([IO.Path]::GetFileNameWithoutExtension($Log) -replace '-?\d{8}-\d{6}-?', ' ').Trim())
+    $who = if ($CommandLine -match '^(claude|codex|agy)\b(?:.* --model (\S+))?') { " ($(($Matches[1..2] | Where-Object { $_ }) -join ' '))" }
+    Say ("Step: " + ([IO.Path]::GetFileNameWithoutExtension($Log) -replace '-?\d{8}-\d{6}-?', ' ').Trim() + $who)
     $in = [IO.Path]::GetTempFileName()
     [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
