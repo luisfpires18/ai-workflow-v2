@@ -17,6 +17,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scrip
 
 Before starting, tell the user in one line which issue will run, on which repository, and whether the size is forced. Agents started by the script run with `bypassPermissions` in that repository. Naming an issue also removes its `needs-human` label, since asking for it by number is the go-ahead.
 
-While it runs, watch its output file with the Monitor tool (re-arm it when it expires) and pass each new `[day time]` line to the user as it appears, with no comment of your own.
+While it runs, watch its output file with the Monitor tool. Re-arm the monitor when it expires without saying so, and write nothing when there are no new lines. Show progress as your task list, not as copied lines: one item `#N title`, rewritten at each `Size:` and `Step:` line as `#N title · <size> · <step> (<tool and model>)`, and one written line per verdict (`Plan review`, `Review round`). Pass on unchanged any line that reports trouble (timeout, retry, worktree kept).
 
 When the script exits, stop the monitor and report from its output: the size used, and whether the issue was merged, is waiting for the owner (high risk), was split into child issues, or was parked (with the reason line), and where the logs are. If it fails to start, show the error line and stop; do not work around it.

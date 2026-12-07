@@ -17,6 +17,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scrip
 
 Before starting, tell the user in one line what will run and on which repository. Agents started by the script run with `bypassPermissions` in that repository.
 
-While it runs, watch its output file with the Monitor tool (re-arm it when it expires) and pass each new `[day time]` line to the user as it appears, with no comment of your own.
+While it runs, watch its output file with the Monitor tool. Re-arm the monitor when it expires without saying so, and write nothing when there are no new lines. Show progress as your task list, not as copied lines:
+- `=== Issue #N title ===`: add an item `#N title`, in progress.
+- `Size:` and `Step:` lines: rewrite that item as `#N title · <size> · <step> (<tool and model>)`.
+- Merged, parked, waiting for the owner or split: complete the item and write one line, `#N title · <size> · <outcome>`, adding for a parked issue the verdict or error line before it.
+- Any other line that reports trouble (timeout, retry, worktree kept): pass it on unchanged.
 
-When the script exits, stop the monitor and report from its output: issues merged, issues parked (with the reason line), milestones that got a report, and where the logs are. If it fails to start (no GitHub remote, uncommitted changes, missing `gh` or `claude`), show the error line and stop; do not work around it.
+When the script exits, stop the monitor and report from its output: one table (issue, size, result, reason if parked), then milestones that got a report, and where the logs are. If it fails to start (no GitHub remote, uncommitted changes, missing `gh` or `claude`), show the error line and stop; do not work around it.
