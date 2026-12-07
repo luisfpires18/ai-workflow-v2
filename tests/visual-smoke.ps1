@@ -19,7 +19,7 @@ function New-Probe([string]$name) {
 function Ask-Image([string]$who, [string]$question, [string[]]$files) {
     $log = "$Repo.log"
     if ($who -eq 'claude') {
-        $null = Invoke-Agent "claude -p --safe-mode --strict-mcp-config --tools Read,Grep,Glob --model opus --add-dir `"$Repo`"" "$question Files in ${Repo}: $($files -join ', ')" $log 300 $Repo
+        Save-Answer (Invoke-Agent "claude -p --safe-mode --strict-mcp-config --tools Read,Grep,Glob --model opus --add-dir `"$Repo`"" "$question Files in ${Repo}: $($files -join ', ')" $log 300 $Repo) $log
     } else { Invoke-Reader $who "$question Files in ${Repo}: $($files -join ', ')" $log '' $Repo $files }
     $log
 }
@@ -39,8 +39,8 @@ function Report([string]$who, [string]$probe, [bool]$pass, [string]$log, [string
     "{0,-7} {1,-13} {2,-9} {3}" -f $who, $probe, $state, (($saw -replace '(\x5Cn|\s)+', ' ').Trim())
 }
 
-# The last thing the reviewer said, without the prompt codex echoes.
-function Get-Answer([string]$log) { (([IO.File]::ReadAllText($log) -split '(?m)^codex\r?$')[-1] -split '(?m)^tokens used')[0] }
+# The reviewer's finished answer, never the echoed prompt; empty when it did not finish.
+function Get-Answer([string]$log) { "$(Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue)" }
 
 $layout = 'Quote the text you read in the image and say whether anything is visibly wrong with its layout. End with a line made of the word WRONG, a colon and yes or no.'
 foreach ($who in $Tool -split ',') {
@@ -48,7 +48,7 @@ foreach ($who in $Tool -split ',') {
     foreach ($case in @('good', 'no'), @('defect', 'yes')) {
         New-Probe "$who-$($case[0])"; Copy-Item "$fixtures\$($case[0]).png" "$Repo\a.png"
         $log = Ask-Image $who $layout 'a.png'
-        Report $who "image $($case[0])" ((Get-Result $log 'WRONG') -eq $case[1] -and (Get-Answer $log) -match 'START') $log (Get-Answer $log)
+        Report $who "image $($case[0])" ((Get-Result "$log.answer" 'WRONG') -eq $case[1] -and (Get-Answer $log) -match 'START') $log (Get-Answer $log)
     }
     New-Probe "$who-frames"
     $frames = foreach ($t in '0.2', '1.0') { ffmpeg -v error -ss $t -i "$fixtures\short.mp4" -frames:v 1 "$Repo\t$($t.Replace('.', '')).png"; "t$($t.Replace('.', '')).png" }

@@ -1,5 +1,4 @@
-# Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1
-# (uses its $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
+# Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1 (uses $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
 
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer.
 # $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
@@ -13,7 +12,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     # agy ignores stdin: the prompt is a file for the run only, not under .git (in a worktree that is a file).
     $file = Join-Path $Repo '.runner-prompt.md'
     [IO.File]::WriteAllText($file, $prompt)
-    $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
+    $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
     if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
     $code = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo $doing
     # agy's Claude models have their own quota, separate from Gemini's. Not for evidence: there Gemini is the point.
@@ -22,7 +21,9 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
         Remove-Item $log   # else the Gemini error would make a Claude answer look like a limit hit
         $code = Invoke-Agent ($cmd -replace 'gemini-4-neon-high', 'claude-opus-5-5-high') '' $log ($TimeoutMin * 60) $Repo $doing
     }
-    Save-Answer $code $log
+    # agy's log can repeat prompt text, so its answer is only the "response" of the result a finished run prints.
+    $result = Select-String -Path $log -Pattern '^\{"conversation_id"' | Select-Object -Last 1 | ForEach-Object { $_.Line | ConvertFrom-Json }
+    if ($code -eq 0 -and $result.status -eq 'SUCCESS') { [IO.File]::WriteAllText("$log.answer", [string]$result.response) }
     Remove-Item $file -ErrorAction SilentlyContinue
 }
 
@@ -36,7 +37,7 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
         $log = "$logBase-brief-$tool.log"
         Invoke-Reader $tool $prompt $log 'INVESTIGATING'
         if (-not (Test-Path $log)) { continue }
-        $m = [regex]::Matches([IO.File]::ReadAllText($log), '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
+        $m = [regex]::Matches("$(Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue)", '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
         if ($m -and $m.Groups[1].Value.Trim()) { Say "$($tool.ToUpper()) INVESTIGATION DONE. PROCEEDING NEXT STEP"; return $m.Groups[1].Value.Trim() }
         if (Test-LimitHit $log) { Say "$($tool.ToUpper()) OUT OF USAGE. TRYING THE NEXT TOOL." }
     }
@@ -99,7 +100,7 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
             return ''
         }
         if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
-        $findings = Get-LogTail $r.log
+        $findings = Get-LogTail "$($r.log).answer"
         if ($r.verdict -eq 'minor' -or $round -gt 3) {   # the code review is the gate, so the plan never parks on findings
             gh issue comment $issue --body-file (Save-Body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings") | Out-Null
             return ''
@@ -111,7 +112,7 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
 # A rejection counts whatever else is missing; an accept counts only with an observation of every file of every item.
 function Get-VisualVerdict([string]$log, $items) {
     $verdict = Get-Result "$log.answer" 'VERDICT'; if ($verdict -in 'reject', 'unverified') { return $verdict }
-    if ($verdict -ne 'accept') { if (Test-LimitHit $log) { return 'unavailable' }; return 'failed' }
+    if ($verdict -ne 'accept') { if (-not (Test-Path "$log.answer") -and (Test-LimitHit $log)) { return 'unavailable' }; return 'failed' }
     $text = [IO.File]::ReadAllText("$log.answer")
     foreach ($i in $items) {
         $n = $i.n; $files = $i.files

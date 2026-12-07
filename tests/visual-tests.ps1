@@ -165,7 +165,7 @@ $still = @{ n = 1; ref = 'a.png'; kind = 'visual'; criterion = 'button'; files =
 $clip = @{ n = 2; ref = 'b.mp4'; kind = 'visual'; criterion = 'jump'; files = '2-t0ms.png', '2-t500ms.png' }
 $good = "SEEN 1: 1.png a button`nSEEN 2: 2-t0ms.png on the ground`nSEEN 2: 2-t500ms.png in the air`nVERDICT: accept"
 $quota = 'error: Individual quota reached.'
-function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log "echoed prompt`n$($global:says[$name])"; Set-Content "$log.answer" $global:says[$name] }
+function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log "echoed prompt`n$($global:says[$name])"; if ($global:says[$name] -ne $quota) { Set-Content "$log.answer" $global:says[$name] } }
 function Invoke-Reader($tool, $prompt, $log, $doing, $EvidenceDir, $Images) { $global:images[$tool] = $Images -join ' '; Fake $tool $prompt $log }
 function Invoke-Claude($prompt, $log, $model, $Step, [switch]$ProjectTools, $ViewDir) { $global:view = $ViewDir; Fake 'claude' $prompt $log }
 function Review($says, $items = @($still, $clip), $installed = @('codex', 'agy', 'claude')) {
@@ -227,12 +227,13 @@ function codex { }; function agy { }; function claude { }
 function Invoke-Agent($CommandLine, $Prompt, $Log) {
     Set-Content $Log "user`n$good"   # codex echoes the prompt; agy and claude may quote it
     if ($CommandLine -match '^codex exec -o "([^"]+)"' -and $global:answer) { Set-Content $Matches[1] $global:answer }
+    if ($CommandLine -match '^agy ' -and $global:agy) { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }
     $global:exit
 }
 function Invoke-Claude($prompt, $log) { Set-Content $log $good; -1 }
 function Ask { $script:round++; Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' }
 function Look { $script:round++; Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\v$script:round" @('codex', 'agy', 'claude') }
-$global:exit = 1; $global:answer = ''
+$global:exit = 1; $global:answer = ''; $global:agy = ''; $global:status = 'SUCCESS'
 Set-Content "$tmp\crash.log" "user`n$good`nERROR: stream disconnected"
 Check 'crash after an echoed acceptance: no visual acceptance' (Get-VisualVerdict "$tmp\crash.log" @($still, $clip)) 'failed'
 Check 'crash after an echoed acceptance: no review verdict from any reviewer' (Ask).verdict ''
@@ -243,4 +244,16 @@ Check 'an answer file of a failed run is not a verdict' "$((Ask).verdict)|$(Outc
 $global:exit = 0; $global:answer = 'VERDICT: major'
 Check 'the verdict is the answer, not the echo' (Ask).verdict 'major'
 $global:answer = ''
+$v = Look
+Check 'agy that ends without its own answer: an echoed acceptance does not count' "$((Ask).verdict)|$(Outcome $v)|$(@($v.results.seen | Where-Object { $_ }).Count)" '|park|0'
+$global:agy = $good; $global:status = 'ERROR'
+Check 'agy: a result that is not a success is no answer' (Ask).verdict ''
+$global:status = 'SUCCESS'
 Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy'
+$global:agy = "caf$([char]0xE9) `"x`"`nVERDICT: major"
+$r = Ask
+Check 'agy: the answer is its decoded response, not its log' "$($r.verdict)|$([IO.File]::ReadAllText("$($r.log).answer") -ceq $global:agy)" 'major|True'
+$global:agy = 'I hit a rate limit in the code I looked at.'
+Check 'a finished answer without a verdict is a failure, not a usage limit' (Look).results[1].verdict 'failed'
+$global:agy = "BRIEF-START`nfacts`nBRIEF-END"
+Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'

@@ -87,7 +87,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             $r = Get-Review $issue $pr $issueText "$base-review$round"
             $reviewer = $r.reviewer
             if (-not $r.verdict) { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
-            $open = if ($r.verdict -ne 'accept') { Get-LogTail $r.log }
+            $open = if ($r.verdict -ne 'accept') { Get-LogTail "$($r.log).answer" }
             if ($r.verdict -eq 'major' -and $majors++ -lt 3) {
                 $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
             } elseif ($r.verdict -eq 'major') { $reason = "PR #$pr still has major review findings from $reviewer after 3 fix rounds:`n`n$open"; break
