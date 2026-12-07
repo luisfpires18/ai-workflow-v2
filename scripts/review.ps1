@@ -25,6 +25,7 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
         if (-not (Test-Path $log)) { continue }
         $m = [regex]::Matches([IO.File]::ReadAllText($log), '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
         if ($m -and $m.Groups[1].Value.Trim()) { Say "$($tool.ToUpper()) INVESTIGATION DONE. PROCEEDING NEXT STEP"; return $m.Groups[1].Value.Trim() }
+        if (Test-LimitHit $log) { Say "$($tool.ToUpper()) OUT OF USAGE. TRYING THE NEXT TOOL." }
     }
     ''
 }
@@ -42,7 +43,7 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
         $name = if ($reviewer -eq 'claude') { 'OPUS' } else { $reviewer.ToUpper() }
         if ($verdict -in 'accept', 'reject') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { 'NEED CHANGES' })"; break }
         $verdict = ''
-        Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER."
+        if (Test-LimitHit $log) { Say "$name OUT OF USAGE. TRYING THE NEXT REVIEWER." } else { Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER." }
     }
     @{ verdict = $verdict; reviewer = $reviewer; log = $log }
 }
