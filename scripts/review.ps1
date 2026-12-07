@@ -48,8 +48,8 @@ function Get-Verdict([string]$prompt, [string]$logBase) {
 
 # Code review of a PR.
 function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase) {
-    # shortcut: the whole diff goes into the prompt; a very large PR can overflow the reviewer and get parked.
-    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = (gh pr diff $pr) -join "`n" }) $logBase
+    # shortcut: only huge single files are cut; a PR with very many big files can still overflow and get parked.
+    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase
 }
 
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a

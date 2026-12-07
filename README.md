@@ -75,12 +75,13 @@ Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`
 
 ## Plugin and hooks
 
-The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run` and `/ai-workflow:issue` commands and two hooks, which exist only where the plugin is enabled:
+The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run` and `/ai-workflow:issue` commands and three hooks, which exist only where the plugin is enabled:
 
 | Hook | Event | What it does |
 |---|---|---|
 | `hooks/file_size.py` | PreToolUse `Write\|Edit` | Hard stop at 600 lines for files people read. Data and scene files are exempt. |
 | `rtk hook claude` | PreToolUse `Bash` | RTK output filter. Does nothing where `rtk` is missing. |
+| `hooks/project_plugins.py` | SessionStart `startup` | Installs the plugins the project's `.claude/settings.json` enables and this PC lacks, adding marketplaces from `extraKnownMarketplaces`. Run `/reload-plugins` after a first install. |
 
 ```powershell
 claude plugin marketplace add <owner>/<repo>

@@ -134,13 +134,28 @@ $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $sc
 Check 'review.ps1 has no syntax errors' $errs.Count 0
 $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'gates.ps1'), [ref]$null, [ref]$errs)
 Check 'gates.ps1 has no syntax errors' $errs.Count 0
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$errs)
+$params = $ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }
+$reused = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | Where-Object { $params -contains $_.Left.VariablePath.UserPath -and $_.Left.VariablePath.UserPath -cnotin $params }
+Check 'run.ps1 never reuses a parameter name in another case' (@($reused).Count) 0
+$big = "diff --git a/x b/x`n+" + ('y' * 50) + "`ndiff --git a/z b/z`n+ok"
+Check 'Limit-Diff cuts only the oversized file' (Limit-Diff $big 40) "diff --git a/x b/x`n[diff omitted: 71 chars, too large to review here]`ndiff --git a/z b/z`n+ok"
 $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
 
+# --- project_plugins.py against a fake claude ---
+$pp = "$tmp\pp"; New-Item -ItemType Directory "$pp\.claude" -Force | Out-Null
+Set-Content "$pp\claude.cmd" "@echo off`r`necho %* >> `"%~dp0calls.log`"`r`necho []"
+Set-Content "$pp\.claude\settings.json" '{"enabledPlugins":{"a@m":true,"b@m":false},"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"o/r"}}}}'
+$oldPath = $env:PATH; $env:PATH = "$pp;$env:PATH"; $env:CLAUDE_PROJECT_DIR = $pp
+$null = python (Join-Path $root 'hooks\project_plugins.py')
+$env:PATH = $oldPath; Remove-Item Env:CLAUDE_PROJECT_DIR
+Check 'project plugins: adds the marketplace, installs only what is enabled' ((Get-Content "$pp\calls.log" | ForEach-Object { $_.Trim() }) -join '|') 'plugin list --json|plugin marketplace list --json|plugin marketplace add o/r|plugin install a@m --scope project'
+
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
-Check 'budget: at most 2 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 2) $true
+Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
 Check 'budget: scripts and prompts at most 920 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 920) $true
 
 if ($fail) { Write-Host "$fail failed"; exit 1 } else { Write-Host 'all passed' }

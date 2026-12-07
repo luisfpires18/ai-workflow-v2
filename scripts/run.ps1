@@ -11,8 +11,8 @@ param(
     [int]$RetryWaitMin = 15,      # wait between retries when a usage limit or API error stops Claude
     [int]$MaxRetries = 60,
     [int]$CloseoutRounds = 3,     # full-suite checks per milestone before the owner is asked
-    [int]$Issue = 0,              # work exactly this issue instead of picking the next ready one
-    [string]$Size = ''            # with -Issue: force the size instead of reading it from the issue
+    [Alias('Issue')][int]$Only = 0,             # work exactly this issue instead of picking the next ready one
+    [Alias('Size')][string]$ForceSize = '' # with -Issue: force the size instead of reading it from the issue
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8   # gh prints UTF-8; without this, accents in issue text break
@@ -32,9 +32,9 @@ $tiers = @{
     large         = @{ prompt = 'split';           pr = $false; model = 'opus' }
 }
 
-if ($Size -and -not $Issue) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
-if ($Size -and -not $tiers.ContainsKey($Size.ToLower())) { throw "Unknown size '$Size'. Use: $($tiers.Keys -join ', ')." }
-if ($Issue) { $MaxIssues = 1 }
+if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
+if ($ForceSize -and -not $tiers.ContainsKey($ForceSize.ToLower())) { throw "Unknown size '$ForceSize'. Use: $($tiers.Keys -join ', ')." }
+if ($Only) { $MaxIssues = 1 }
 
 
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
@@ -163,8 +163,8 @@ try {
 
     for ($n = 0; $n -lt $MaxIssues; $n++) {
         Close-FinishedEpics
-        if ($Issue) {
-            $issue = $Issue
+        if ($Only) {
+            $issue = $Only
             if ((Get-Issue $issue).state -ne 'OPEN') { Say "Issue #$issue is not open."; break }
             gh issue edit $issue --remove-label needs-human | Out-Null   # asking for it by number is the owner's go-ahead
         } else {
@@ -184,7 +184,7 @@ try {
         }
 
         # Size: forced by -Size, else from the issue itself (label, then form field), else triage.
-        $size = $Size.ToLower()
+        $size = $ForceSize.ToLower()
         if (-not $size) { $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:' }
         if (-not $size) {
             $size = (Get-BodyField $info.body 'Size').ToLower()

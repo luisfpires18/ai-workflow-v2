@@ -40,3 +40,10 @@ function Get-LogTail([string]$Log, [int]$Chars = 6000) {
     $t = [IO.File]::ReadAllText($Log)   # UTF-8; Get-Content would read agent output as ANSI and garble accents
     if ($t.Length -gt $Chars) { $t.Substring($t.Length - $Chars) } else { $t }
 }
+
+# A file's diff over $Max chars (Unity terrain, scenes) is cut to a stub, so the review prompt fits.
+function Limit-Diff([string]$diff, [int]$Max = 200000) {
+    ([regex]::Split($diff, '(?m)^(?=diff --git )') | ForEach-Object {
+        if ($_.Length -le $Max) { $_ } else { "{0}`n[diff omitted: {1} chars, too large to review here]`n" -f ($_ -split "`n")[0], $_.Length }
+    }) -join ''
+}
