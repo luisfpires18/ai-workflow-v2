@@ -3,7 +3,7 @@
 $base = Join-Path $env:TEMP "wf-loop-$PID"
 
 # --- the PR loop ---
-function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0; if ("$args" -match '^run list') { '99' } elseif ("$args" -match '^run view') { "t`tRun`t2026-01-01T00:00:00Z ok speed" } }
+function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0; if ("$args" -match 'headRefOid') { $h, $global:heads = $global:heads; $h } elseif ("$args" -match '^run list') { '99' } elseif ("$args" -match '^run view') { "t`tRun`t2026-01-01T00:00:00Z ok speed" } }
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
 function Invoke-Checks { $global:checks }
 function Invoke-Agent { 0 }
@@ -39,6 +39,8 @@ Check 'loop: major then accept merges' "$(Loop 'major', 'accept')|$(Merges)" '|1
 Check 'loop: major opens a sub-issue and calls the fixer' "$(@($global:calls -eq 'sub-issue').Count)|$global:fixes" '1|1'
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
+$global:heads = 'a', 'b', 'b', 'b'
+Check 'loop: a push after the review is checked again, then merged by its sha' "$(Loop 'accept', 'accept', 'never')|$global:fixes|$(@($global:calls -match '^pr merge .*--match-head-commit b$').Count)|$($global:verdicts)" '|0|1|never'
 Check 'loop: high risk waits for the owner' "$(Loop -labels 'risk:high')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|0|1'
 
 # --- the visual gate in the loop ---

@@ -68,7 +68,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
     $reason = ''; $stop = $false; $rejects = 0
     $reviewer = 'nobody (small task)'; $review = $tier.review; $majors = 0; $fails = 0
     for ($round = 1; -not $stop -and -not $reason; $round++) {
-        $sub = 0
+        $sub = 0; $head = gh pr view $pr --json headRefOid -q .headRefOid   # what this round checks and reviews; only it may merge
         $findings = Invoke-Checks $issue "$base-checks$round.log"
 
         # CI, if the repo has any.
@@ -106,7 +106,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             }
         }
         if (-not $findings) {
-            $seen = if ($v.by) { " Visual evidence accepted by $($v.by)." }
+            if ((gh pr view $pr --json headRefOid -q .headRefOid) -ne $head) { Say "PR #$pr GOT A NEW COMMIT: CHECKING IT AGAIN."; $review = $tier.review; continue }; $seen = if ($v.by) { " Visual evidence accepted by $($v.by)." }
             if ($info.labelNames -contains 'risk:high') {
                 gh issue edit $issue --remove-label wip --add-label needs-human | Out-Null
                 gh issue comment $issue --body "PR #$pr passed CI and review by $reviewer.$seen High risk: the owner merges it." | Out-Null
@@ -114,7 +114,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
                 break
             }
             Leave-Branch   # step off the PR branch so it can be deleted
-            gh pr merge $pr --squash --delete-branch | Out-Null
+            gh pr merge $pr --squash --delete-branch --match-head-commit $head | Out-Null
             if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
             gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round.$seen" | Out-Null
             Say "#$issue MERGED."
