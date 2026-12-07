@@ -2,14 +2,14 @@
 # (uses its $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
 
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log.
-function Invoke-Reader([string]$tool, [string]$prompt, [string]$log) {
-    if ($tool -eq 'codex') { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo; return }
+function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing) {
+    if ($tool -eq 'codex') { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo $doing; return }
     # agy ignores stdin, so it reads the prompt from a file that exists only during the run.
     # Not under .git: in a worktree that is a file, not a folder.
     $file = Join-Path $Repo '.runner-prompt.md'
     [IO.File]::WriteAllText($file, $prompt)
     $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
-    $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo
+    $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo $doing
     Remove-Item $file -ErrorAction SilentlyContinue
 }
 
@@ -21,27 +21,28 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     foreach ($tool in 'agy', 'codex') {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-brief-$tool.log"
-        Invoke-Reader $tool $prompt $log
+        Invoke-Reader $tool $prompt $log 'INVESTIGATING'
         if (-not (Test-Path $log)) { continue }
         $m = [regex]::Matches([IO.File]::ReadAllText($log), '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
-        if ($m -and $m.Groups[1].Value.Trim()) { Say "Repository brief by $tool."; return $m.Groups[1].Value.Trim() }
+        if ($m -and $m.Groups[1].Value.Trim()) { Say "$($tool.ToUpper()) INVESTIGATION DONE. PROCEEDING NEXT STEP"; return $m.Groups[1].Value.Trim() }
     }
     ''
 }
 
 # Sends a review prompt to the first reviewer that answers: codex, then agy (Antigravity), then
 # claude opus. A reviewer that is not installed, fails or gives no verdict is skipped.
-# Returns @{ verdict = 'accept' | 'reject' | ''; reviewer; log }.
-function Get-Verdict([string]$prompt, [string]$logBase) {
+# $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'reject' | ''; reviewer; log }.
+function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
     $verdict = ''; $log = ''
     foreach ($reviewer in 'codex', 'agy', 'claude') {
         if (-not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-$reviewer.log"
-        if ($reviewer -eq 'claude') { $null = Invoke-Claude $prompt $log 'opus' } else { Invoke-Reader $reviewer $prompt $log }
+        if ($reviewer -eq 'claude') { $null = Invoke-Claude $prompt $log 'opus' $Step[0] } else { Invoke-Reader $reviewer $prompt $log $Step[0] }
         $verdict = Get-Result $log 'VERDICT'
-        if ($verdict -in 'accept', 'reject') { break }
+        $name = if ($reviewer -eq 'claude') { 'OPUS' } else { $reviewer.ToUpper() }
+        if ($verdict -in 'accept', 'reject') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { 'NEED CHANGES' })"; break }
         $verdict = ''
-        Say "Reviewer $reviewer gave no verdict; trying the next one."
+        Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER."
     }
     @{ verdict = $verdict; reviewer = $reviewer; log = $log }
 }
@@ -49,7 +50,7 @@ function Get-Verdict([string]$prompt, [string]$logBase) {
 # Code review of a PR.
 function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase) {
     # shortcut: only huge single files are cut; a PR with very many big files can still overflow and get parked.
-    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase
+    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW'
 }
 
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
@@ -62,14 +63,13 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         if ($comments | Where-Object { $_ -match '^\s*Plan accepted' }) { return '' }
         if ($round -eq 0) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
 
-        $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' -ProjectTools
+        $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' 'PLANNING', 'PLAN' -ProjectTools
         $issueNow = gh issue view $issue --json comments,labels | ConvertFrom-Json
         if (@($issueNow.labels | ForEach-Object { $_.name }) -contains 'needs-human') { return '' }   # the planner parked it
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
         if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
 
-        $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round"
-        Say "Plan review round $round by $($r.reviewer): $($r.verdict)"
+        $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW'
         if ($r.verdict -eq 'accept') {
             gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
             return ''

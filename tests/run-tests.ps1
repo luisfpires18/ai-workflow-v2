@@ -77,6 +77,7 @@ Remove-Item $log
 Check 'stdin reaches the command, exit code returned' (Invoke-Agent 'findstr hello' "hello agent" $log 30 $env:TEMP) 0
 Check 'output lands in the log' ((Get-Content -Raw $log).Trim()) 'hello agent'
 Check 'failing command' (Invoke-Agent 'findstr nomatch' "hello" $log 30 $env:TEMP) 1
+Check 'step line names the tool' ("$(Invoke-Agent 'codex-not-installed' '' $log 30 $env:TEMP 'REVIEWING' 6>&1)" -match 'CODEX IS REVIEWING\.\.\.') $true
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later
 Remove-Item $log
@@ -135,13 +136,10 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
 
 # --- run.ps1 parses ---
 $errs = $null
-$null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$errs)
-Check 'run.ps1 has no syntax errors' $errs.Count 0
-$null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'review.ps1'), [ref]$null, [ref]$errs)
-Check 'review.ps1 has no syntax errors' $errs.Count 0
-$null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'gates.ps1'), [ref]$null, [ref]$errs)
-Check 'gates.ps1 has no syntax errors' $errs.Count 0
-$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$errs)
+foreach ($f in 'review.ps1', 'gates.ps1', 'next-issue.ps1', 'run.ps1') {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
+    Check "$f has no syntax errors" $errs.Count 0
+}
 $params = $ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }
 $reused = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | Where-Object { $params -contains $_.Left.VariablePath.UserPath -and $_.Left.VariablePath.UserPath -cnotin $params }
 Check 'run.ps1 never reuses a parameter name in another case' (@($reused).Count) 0

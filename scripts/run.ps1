@@ -26,16 +26,15 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 
 # What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
 $tiers = @{
-    investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet' }
-    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $false; fix = 1 }
-    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; review = $true;  fix = 2; plan = $true }
-    large         = @{ prompt = 'split';           pr = $false; model = 'opus' }
+    investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
+    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $false; fix = 1 }
+    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $true;  fix = 2; plan = $true }
+    large         = @{ prompt = 'split';           pr = $false; model = 'opus';   step = 'SPLITTING', 'SPLIT' }
 }
 
 if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
 if ($ForceSize -and -not $tiers.ContainsKey($ForceSize.ToLower())) { throw "Unknown size '$ForceSize'. Use: $($tiers.Keys -join ', ')." }
 if ($Only) { $MaxIssues = 1 }
-
 
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
 function Get-Prompt([string]$name, [hashtable]$vars) {
@@ -46,8 +45,9 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
 }
 
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it.
+# $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
 # Returns the exit code (-1 = timed out).
-function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [switch]$ProjectTools) {
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
     # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
@@ -59,22 +59,25 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [switch]$P
     if ($model) { $cmd += " --model $model" }
     if ($model -eq 'fable') { $cmd += ' --fallback-model opus' }
     for ($try = 0; $try -le $MaxRetries; $try++) {
-        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo
-        if ($code -eq -1) { Say "Session timed out after $TimeoutMin min."; return $code }
-        if ($code -eq 0 -and -not (Test-LimitHit $log)) { return $code }
-        Say "Claude stopped (exit $code, limit or API error). Retry in $RetryWaitMin min. Log: $log"
+        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
+        if ($code -eq -1) { Say "$($model.ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
+        if ($code -eq 0 -and -not (Test-LimitHit $log)) {
+            if ($Step[1]) { Say "$($model.ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
+            return $code
+        }
+        Say "$($model.ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
         Start-Sleep -Seconds ($RetryWaitMin * 60)
     }
     throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }
 
 function Get-Issue([int]$n) {
-    $i = gh issue view $n --json state,labels,title,body | ConvertFrom-Json
+    $i = gh issue view $n --json state,labels,title,body,milestone | ConvertFrom-Json
     $i | Add-Member labelNames @($i.labels | ForEach-Object { $_.name }) -PassThru
 }
 
 function Park([int]$n, [string]$reason, [string]$logs) {
-    Say "Issue #$n parked."
+    Say "#$n PARKED: $(($reason -split "`n")[0])"
     gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
     $file = [IO.Path]::GetTempFileName()   # body from a file: quotes in findings break a command-line argument
     [IO.File]::WriteAllText($file, "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``")
@@ -106,7 +109,7 @@ function Close-FinishedEpics {
     foreach ($e in $open | Where-Object { @($_.labels | ForEach-Object { $_.name }) -contains 'epic' }) {
         if (-not ($open | Where-Object { [string]$_.body -match "(?i)part of #$($e.number)\b" })) {
             gh issue close $e.number --comment 'All child issues are closed.' | Out-Null
-            Say "Epic #$($e.number) complete."
+            Say "EPIC #$($e.number) COMPLETE."
         }
     }
 }
@@ -127,10 +130,9 @@ function Invoke-Closeouts {
                 --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look." | Out-Null
             continue
         }
-        Say "Milestone '$($m.title)': close-out check, round $($closeouts[$m.number])."
         Sync-Default
         $log = Join-Path $logDir ("milestone-$($m.number)-closeout-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' -ProjectTools
+        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' "CHECKING MILESTONE '$($m.title)' (ROUND $($closeouts[$m.number]))", 'MILESTONE CHECK' -ProjectTools
     }
 }
 
@@ -149,7 +151,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
     }
 } finally { Pop-Location }
-Say "Working in $Repo"
+Say "WORKING IN $Repo"
 
 Push-Location $Repo
 try {
@@ -165,15 +167,15 @@ try {
         Close-FinishedEpics
         if ($Only) {
             $issue = $Only
-            if ((Get-Issue $issue).state -ne 'OPEN') { Say "Issue #$issue is not open."; break }
+            if ((Get-Issue $issue).state -ne 'OPEN') { Say "#$issue IS NOT OPEN."; break }
             gh issue edit $issue --remove-label needs-human | Out-Null   # asking for it by number is the owner's go-ahead
         } else {
             Invoke-Closeouts
             $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone
-            if (-not $issue) { Say 'No ready issues. Done.'; break }
+            if (-not $issue) { Say 'NO READY ISSUES. DONE.'; break }
         }
         $info = Get-Issue $issue
-        Say "=== Issue #$issue $($info.title) ==="
+        Say "STARTING #$issue$(if ($info.milestone) { ' OF ' + ($info.milestone.title -split ':')[0] }) - $($info.title)..."
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $issueText = "$($info.title)`n`n$($info.body)"
 
@@ -193,7 +195,7 @@ try {
         # Risk always comes from the issue; a forced size never lowers it.
         if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
         if (-not $tiers.ContainsKey("$size")) {
-            $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku'
+            $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING'
             $size = Get-Result "$base-triage.log" 'SIZE'
             if (-not $tiers.ContainsKey("$size")) { $size = 'standard' }
             gh label create "size:$size" --color C5DEF5 --force | Out-Null
@@ -204,14 +206,14 @@ try {
         $model = $tier.model
         $label = $info.labelNames | Where-Object { $_ -like 'model:*' } | Select-Object -First 1
         if ($label) { $model = $label.Substring(6) }
-        Say "Size: $size"
+        Say "SIZE: $($size.ToUpper())"
 
         Sync-Default
         gh issue edit $issue --add-label wip | Out-Null
         $reason = ''                                             # non-empty = the runner parks the issue
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
         if (-not $reason -and -not ((Get-Issue $issue).labelNames -contains 'needs-human')) {
-            $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model -ProjectTools
+            $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools
         }
 
         $info2 = Get-Issue $issue
@@ -222,23 +224,22 @@ try {
         }
 
         for ($round = 0; $pr -and -not $stop -and -not $reason; $round++) {
-            $findings = ''; $reviewer = 'nobody (small task)'
-
+            $reviewer = 'nobody (small task)'
             $findings = Invoke-Checks $issue "$base-checks$round.log"
 
             # CI, if the repo has any.
             if (-not $findings) {
                 Start-Sleep -Seconds 20
-                $code = Invoke-Agent "gh pr checks $pr --watch" '' "$base-ci$round.log" ($TimeoutMin * 60) $Repo
+                $code = Invoke-Agent "gh pr checks $pr --watch" '' "$base-ci$round.log" ($TimeoutMin * 60) $Repo 'WAITING FOR CI'
                 if ($code -eq -1) { $reason = "CI for PR #$pr did not finish in $TimeoutMin min."; break }
                 $ci = Get-LogTail "$base-ci$round.log"
                 if ($code -ne 0 -and $ci -notmatch 'no checks reported') { $findings = "CI checks failed:`n$ci" }
+                Say "CI DONE: $(if ($findings) { 'FAILED' } else { 'PASSED' })"
             }
 
             if (-not $findings -and $tier.review) {
                 $r = Get-Review $issue $pr $issueText "$base-review$round"
                 $reviewer = $r.reviewer
-                Say "Review round $round by ${reviewer}: $($r.verdict)"
                 if ($r.verdict -eq 'reject') { $findings = Get-LogTail $r.log }
                 elseif ($r.verdict -ne 'accept') { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
             }
@@ -247,19 +248,19 @@ try {
                 if ($info.labelNames -contains 'risk:high') {
                     gh issue edit $issue --remove-label wip --add-label needs-human | Out-Null
                     gh issue comment $issue --body "PR #$pr passed CI and review by $reviewer. High risk: the owner merges it." | Out-Null
-                    Say "Issue #$issue waits for owner approval."
+                    Say "#$issue WAITS FOR OWNER APPROVAL (HIGH RISK)."
                     break
                 }
                 Leave-Branch   # step off the PR branch so it can be deleted
                 gh pr merge $pr --squash --delete-branch | Out-Null
                 if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
                 gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round." | Out-Null
-                Say "Issue #$issue merged."
+                Say "#$issue MERGED."
                 break
             }
             if ($round -ge $tier.fix) { $reason = "PR #$pr was still rejected after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
 
-            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 1) { 'opus' } else { $model }) -ProjectTools   # a second failure goes to the stronger model
+            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 1) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
             $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
         }
 
@@ -273,9 +274,9 @@ try {
     }
     $dirty = [bool](git status --porcelain)
     Pop-Location
-    if ($dirty) { Say "Worktree kept, it holds uncommitted work: $Repo" }
+    if ($dirty) { Say "WORKTREE KEPT, IT HOLDS UNCOMMITTED WORK: $Repo" }
     else {
         git -C $source worktree remove --force $Repo
-        if ($LASTEXITCODE -ne 0) { Say "Could not remove the worktree (a program may hold files open): $Repo" }
+        if ($LASTEXITCODE -ne 0) { Say "COULD NOT REMOVE THE WORKTREE (A PROGRAM MAY HOLD FILES OPEN): $Repo" }
     }
 }

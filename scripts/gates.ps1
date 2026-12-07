@@ -33,7 +33,8 @@ function Invoke-Checks([int]$issue, [string]$log) {
     # Git's own bash, not WSL's, which is what a bare "bash" finds first on Windows.
     $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
     if (-not (Test-Path $bash)) { $bash = 'bash' }
-    $code = Invoke-Agent "`"$bash`" .ai/checks.sh" '' $log ($TimeoutMin * 60) $Repo
+    $code = Invoke-Agent "`"$bash`" .ai/checks.sh" '' $log ($TimeoutMin * 60) $Repo 'RUNNING PROJECT CHECKS'
+    Say "PROJECT CHECKS DONE: $(if ($code -eq 0) { 'PASSED' } else { 'FAILED' })"
     if ($code -eq 0) { return '' }
     "Project checks (.ai/checks.sh) failed with exit code $code. Output tail:`n`n" + (Get-LogTail $log 4000)
 }

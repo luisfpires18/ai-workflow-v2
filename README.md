@@ -37,21 +37,15 @@ Enforced by the script, not by prose:
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
-Given to every agent ([prompts/rules.md](prompts/rules.md)):
-- No merge, no push to the default branch.
-- No secrets in commits; no deleted or weakened tests.
-- Owner only: production deploys, repo settings, deleting branches or releases.
-- Blocked on a human decision: comment the question, label `needs-human`, stop.
-
-Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md). Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Writing issues
 
 Title says what. Body says why and lists acceptance criteria. Shared context goes in the milestone description or the target repo's `CLAUDE.md` (keep it short; agents read it on demand).
 
-Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder. The runner reads the form's Type, Size, Risk and Depends on fields directly.
+Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder.
 
-Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`. Issue-form fields `### Size`, `### Type` and `### Risk` are read too.
+Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`. The issue form's Size, Type and Risk fields count the same. Triage runs only when the issue gives no size.
 
 Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.
 
@@ -65,11 +59,9 @@ Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
 ```
 
-From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues), or `/ai-workflow:issue 324` for one issue (optional second argument forces the size). The session only launches the script.
+From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues), or `/ai-workflow:issue 324` for one issue (optional second argument forces the size). The session only launches the script and passes on its progress lines (`SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: ACCEPTED`).
 
-One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`.
-
-**Size** comes from the issue itself: its `size:` label, then its `### Size` form field. Triage runs only when the issue says nothing. `-Size` overrides for that one run. Risk always comes from the issue.
+One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`. `-Size` overrides the issue's size for that run; risk always comes from the issue.
 
 Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
 
