@@ -227,6 +227,7 @@ function codex { }; function agy { }; function claude { }
 function Invoke-Agent($CommandLine, $Prompt, $Log) {
     Set-Content $Log "user`n$good"   # codex echoes the prompt; agy and claude may quote it
     if ($CommandLine -match '^codex exec -o "([^"]+)"' -and $global:answer) { Set-Content $Matches[1] $global:answer }
+    if ($CommandLine -match '^agy ') { $global:runs++ }
     if ($CommandLine -match '^agy ' -and $global:agy) { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }
     $global:exit
 }
@@ -255,5 +256,10 @@ $r = Ask
 Check 'agy: the answer is its decoded response, not its log' "$($r.verdict)|$([IO.File]::ReadAllText("$($r.log).answer") -ceq $global:agy)" 'major|True'
 $global:agy = 'I hit a rate limit in the code I looked at.'
 Check 'a finished answer without a verdict is a failure, not a usage limit' (Look).results[1].verdict 'failed'
+$global:agy = "the rate limit handling drops requests`nVERDICT: major"; $global:runs = 0
+Check 'agy: a finished rejection naming a limit is not asked again' "$((Ask).verdict)|$global:runs" 'major|1'
+$global:agy = 'quota reached'; $global:status = 'ERROR'; $global:runs = 0; $null = Ask
+Check 'agy: Gemini out of quota in a code review tries Claude once' $global:runs 2
+$global:status = 'SUCCESS'
 $global:agy = "BRIEF-START`nfacts`nBRIEF-END"
 Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'
