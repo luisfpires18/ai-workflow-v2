@@ -2,16 +2,23 @@
 # (uses its $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
 
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log.
-function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing) {
-    if ($tool -eq 'codex') { $null = Invoke-Agent 'codex exec --sandbox read-only -' $prompt $log ($TimeoutMin * 60) $Repo $doing; return }
+# $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
+function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images) {
+    if ($tool -eq 'codex') {
+        $cmd = 'codex exec --sandbox read-only -'; $dir = $Repo
+        # Images by relative name, run from the evidence folder: the line stays within cmd's limit.
+        if ($EvidenceDir) { $cmd = "codex exec -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
+        $null = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing; return
+    }
     # agy ignores stdin, so it reads the prompt from a file that exists only during the run.
     # Not under .git: in a worktree that is a file, not a folder.
     $file = Join-Path $Repo '.runner-prompt.md'
     [IO.File]::WriteAllText($file, $prompt)
     $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
+    if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
     $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo $doing
-    # agy's Claude models have their own quota, separate from Gemini's.
-    if (Test-LimitHit $log) {
+    # agy's Claude models have their own quota, separate from Gemini's. Not for evidence: there Gemini is the point.
+    if (-not $EvidenceDir -and (Test-LimitHit $log)) {
         Say 'AGY GEMINI OUT OF USAGE. TRYING AGY WITH CLAUDE OPUS.'
         Remove-Item $log   # else the Gemini error would make a Claude answer look like a limit hit
         $null = Invoke-Agent ($cmd -replace 'gemini-4-neon-high', 'claude-opus-5-5-high') '' $log ($TimeoutMin * 60) $Repo $doing
@@ -100,4 +107,54 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         }
         $sub = New-SubIssue $issue "Revise the plan of #$issue (review round $round)" $findings
     }
+}
+
+# A rejection counts whatever else is missing; an accept counts only with an observation of every file of every item.
+function Get-VisualVerdict([string]$log, $items) {
+    $verdict = Get-Result $log 'VERDICT'; if ($verdict -in 'reject', 'unverified') { return $verdict }
+    if ($verdict -ne 'accept') { if (Test-LimitHit $log) { return 'unavailable' }; return 'failed' }
+    $text = [IO.File]::ReadAllText($log)
+    foreach ($i in $items) {
+        $n = $i.n; $files = $i.files
+        if ($i.ref -like 'check:*') { $files = ''; if ($text -notmatch "(?im)^\W*PROVES $n\W+yes\b") { return 'unverified' } }
+        foreach ($f in $files) { if ($text -notmatch "(?im)^\W*SEEN $n\b.*(?<![\w-])$([regex]::Escape($f))") { return 'incomplete' } }
+    }
+    'accept'
+}
+
+# codex and agy each review alone, claude only when neither can run. All take images only (tests/visual-smoke.ps1), so audio and
+# timing need a passed test. Returns @{ results; findings (a rejection, for the fixer); park (no honest verdict) }.
+function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$logBase,
+        [string[]]$installed = @('codex', 'agy', 'claude' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue })) {
+    $mine = @($items | Where-Object { if ($_.ref -like 'check:*') { $_.passed } else { $_.kind -eq 'visual' } }); $open = @($items | Where-Object { $mine -notcontains $_ })
+    $images = @($mine | ForEach-Object { $_.files } | Where-Object { $_ })
+    $list = foreach ($i in $items) {
+        $what = if ($mine -notcontains $i) { 'not given to you; do not judge it' }
+            elseif ($i.ref -like 'check:*') { "the project test '$($i.ref.Substring(6))', which passed in this round" }
+            else { "files $($i.files -join ', ')" }
+        "Item $($i.n) ($($i.kind)): $($i.criterion) [$what]"
+    }
+    $prompt = Get-Prompt 'visual-review' @{ DIR = $dir; ITEMS = $list -join "`n"; ISSUE_TEXT = $issueText }
+    $results = @()
+    foreach ($name in 'codex', 'agy', 'claude') {
+        if (-not $mine -or ($name -eq 'claude' -and @($results | Where-Object { $_.verdict -ne 'unavailable' }))) { break }
+        $r = @{ name = $name; model = @{ codex = 'default'; agy = 'gemini-4-neon-high'; claude = 'opus' }[$name]; verdict = 'unavailable'; why = 'not installed'; seen = @(); log = "$logBase-$name.log" }
+        $results += $r
+        if ($installed -notcontains $name) { continue }
+        if ($name -eq 'claude') { $null = Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir }
+        else { Invoke-Reader $name $prompt $r.log 'REVIEWING THE EVIDENCE' $dir $images }
+        $r.verdict = Get-VisualVerdict $r.log $mine; $r.why = if ($r.verdict -eq 'unavailable') { 'out of usage' }
+        $text = Get-Content -Raw -Encoding UTF8 $r.log -ErrorAction SilentlyContinue
+        if ($name -eq 'codex' -and $text -match '(?m)^model: (\S+)') { $r.model = $Matches[1] }
+        $r.seen = @([regex]::Matches("$text", '(?m)^\W*(SEEN|PROVES) \d+.*$') | ForEach-Object { $_.Value.Trim() } | Select-Object -Unique)
+        Say "$($name.ToUpper()) EVIDENCE REVIEW DONE: $($r.verdict.ToUpper())"
+    }
+    $rejected = @($results | Where-Object { $_.verdict -eq 'reject' })
+    $unsure = @($results | Where-Object { $_.verdict -in 'unverified', 'incomplete', 'failed' })
+    $park = ''; $findings = ''
+    if ($rejected) { $findings = ($rejected | ForEach-Object { "$($_.name) rejects:`n$(((Get-LogTail $_.log 3000) -split '(?m)^tokens used\s+[\d,]+\s*')[-1])" }) -join "`n`n" }
+    elseif ($unsure) { $park = "Visual evidence is not verified: $(($unsure | ForEach-Object { "$($_.name) $($_.verdict) (``$($_.log)``)" }) -join ', ')." }
+    elseif ($open) { $park = "Not verified: $(($open | ForEach-Object { "$($_.kind) of '$($_.criterion)' ($($_.ref))" }) -join '; '). Frames and numbers do not prove audio or timing; a passing ``check:`` test does." }
+    elseif (-not @($results | Where-Object { $_.verdict -eq 'accept' })) { $park = 'No reviewer is available for the visual evidence.' }
+    @{ results = $results; findings = $findings; park = $park }
 }
