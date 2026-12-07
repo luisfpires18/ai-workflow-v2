@@ -42,7 +42,7 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
     $added = @(git diff --name-only --diff-filter=d "origin/$default...HEAD")
     foreach ($i in $m.items) {
         if ($i.kind -notin 'visual', 'audio', 'timing') { $r.reject = "Evidence ``$($i.ref)`` needs a kind: visual, audio or timing."; return $r }
-        if ($i.ref -like 'check:*') { continue }
+        if ($i.ref -like 'check:*') { if ($i.kind -ne 'visual') { continue }; $r.reject = "Evidence ``$($i.ref)`` is visual: it needs an image or video, a test cannot show it."; return $r }
         $src = ''
         if ($i.ref -match '^https://github\.com/([\w.-]+/[\w.-]+)/releases/download/([^/]+)/([^/?#]+)$') {
             $from = $Matches[1]; $tag = [uri]::UnescapeDataString($Matches[2]); $name = [uri]::UnescapeDataString($Matches[3])

@@ -109,15 +109,15 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
     }
 }
 
-# A rejection counts whatever else is missing; an accept counts only with an observation of every item.
+# A rejection counts whatever else is missing; an accept counts only with an observation of every file of every item.
 function Get-VisualVerdict([string]$log, $items) {
     $verdict = Get-Result $log 'VERDICT'; if ($verdict -in 'reject', 'unverified') { return $verdict }
     if ($verdict -ne 'accept') { if (Test-LimitHit $log) { return 'unavailable' }; return 'failed' }
     $text = [IO.File]::ReadAllText($log)
     foreach ($i in $items) {
-        $n = $i.n; $file = ".*(?<!\d)$n(-t\d+ms)?\.(png|jpe?g|webp)"
-        if ($i.ref -like 'check:*') { $file = ''; if ($text -notmatch "(?im)^\W*PROVES $n\W+yes\b") { return 'unverified' } }
-        if ($text -notmatch "(?im)^\W*SEEN $n\b$file") { return 'incomplete' }
+        $n = $i.n; $files = $i.files
+        if ($i.ref -like 'check:*') { $files = ''; if ($text -notmatch "(?im)^\W*PROVES $n\W+yes\b") { return 'unverified' } }
+        foreach ($f in $files) { if ($text -notmatch "(?im)^\W*SEEN $n\b.*(?<![\w-])$([regex]::Escape($f))") { return 'incomplete' } }
     }
     'accept'
 }

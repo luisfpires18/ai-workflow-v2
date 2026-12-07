@@ -12,7 +12,7 @@ Closes #
 ## Evidence
 <!-- Only for something to see or hear, else None. A line "Head: <commit sha of the capture>", then per item:
 - <ref> | <criterion> | <visual|audio|timing> | <seconds, e.g. 0.4-0.9>
-ref: a file this PR adds, a release asset URL, .evidence/issue-<N>/<file>, or check:<test name>. -->
+ref: a file this PR adds, a release asset URL, .evidence/issue-<N>/<file>, or check:<test name> (audio and timing only). -->
 None
 
 ## Decisions

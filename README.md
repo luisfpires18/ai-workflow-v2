@@ -54,12 +54,12 @@ Head: <commit sha of the capture>
 - <ref> | <criterion> | <visual|audio|timing> | <seconds, e.g. 0.4-0.9, 2.0-2.5>
 ```
 
-- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the runner worktree (never committed), or `check:<test name>`.
+- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the runner worktree (never committed), or `check:<test name>` (`audio` and `timing` only: a `visual` item needs an image or video).
 - The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence **parks** the issue. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
 - Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
 - `audio` and `timing` (smoothness too) are never judged from frames. They need `check:<name>`: a line of this round's `.ai/checks.sh` or CI run log must report that test as passed (`ok`, `PASS`, a tick), and the reviewer must confirm the test asserts the property. Otherwise the issue parks.
 - `codex` and `agy` (Gemini) each review alone and read-only. If neither is installed or has usage left, a read-only Claude Opus session reviews, marked as reduced independence. Nothing buys extra credits.
-- Any rejection wins: sub-issue, fix, new evidence, new review; after 3 fixes the issue parks. A reviewer that cannot tell, skips an item or fails parks it. Each round posts one PR comment with reviewers, models, observations and why one did not run.
+- Any rejection wins: sub-issue, fix, new evidence, new review; after 3 fixes the issue parks. A reviewer that cannot tell, skips an item, a file or a frame, or fails parks it. Each round posts one PR comment with reviewers, models, observations and why one did not run.
 - Fun, feel and art direction are the owner's to judge.
 
 ### What the reviewers can take in

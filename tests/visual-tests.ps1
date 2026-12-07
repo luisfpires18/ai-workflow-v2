@@ -139,6 +139,7 @@ foreach ($c in @('absent', '- .evidence/issue-1/no.png | a | visual'), @('empty'
 }
 Check 'collect: a commit of only the evidence file keeps it current' (Collect '- shot.png | a | visual' (Git2 rev-parse HEAD~1)).reject ''
 Check 'collect: any other commit after Head makes it stale' ((Collect '- .evidence/issue-1/clip.mp4 | a | visual' (Git2 rev-parse HEAD~1)).reject -match 'Stale') $true
+Check 'collect: a test is not visual evidence' ((Collect '- check:layout | a | visual').reject -match 'image or video') $true
 Check 'collect: no kind is a manifest error' ((Collect '- shot.png | a').reject -match 'kind') $true
 
 New-Item -ItemType Directory "$tmp\logs" | Out-Null
@@ -154,7 +155,7 @@ $root = Split-Path $PSScriptRoot -Parent; $TimeoutMin = 1
 function Say { }
 $still = @{ n = 1; ref = 'a.png'; kind = 'visual'; criterion = 'button'; files = '1.png' }
 $clip = @{ n = 2; ref = 'b.mp4'; kind = 'visual'; criterion = 'jump'; files = '2-t0ms.png', '2-t500ms.png' }
-$good = "SEEN 1: 1.png a button`nSEEN 2: 2-t0ms.png a jump`nVERDICT: accept"
+$good = "SEEN 1: 1.png a button`nSEEN 2: 2-t0ms.png on the ground`nSEEN 2: 2-t500ms.png in the air`nVERDICT: accept"
 $quota = 'error: Individual quota reached.'
 function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log $global:says[$name] }
 function Invoke-Reader($tool, $prompt, $log, $doing, $EvidenceDir, $Images) { $global:images[$tool] = $Images -join ' '; Fake $tool $prompt $log }
@@ -179,6 +180,7 @@ Check 'conflict: the rejection wins' (Outcome (Review @{ codex = $good; agy = 'V
 Check 'findings are the answer, not the prompt codex echoes' ((Review @{ codex = "echoed prompt`ntokens used`n1,234`nclipped`nVERDICT: reject"; agy = $quota }).findings -match 'echoed') $false
 Check 'a rejection without observations stays one, no fallback' "$(Outcome (Review @{ codex = 'VERDICT: reject'; agy = $quota }))|$(Ran)" 'reject|agy,codex'
 Check 'accept without every observation parks' (Outcome (Review @{ codex = "SEEN 1: 1.png ok`nVERDICT: accept"; agy = $good })) 'park'
+Check 'accept without every frame of a clip parks' (Outcome (Review @{ codex = ($good -replace 'SEEN 2: 2-t500ms.*\n'); agy = $good })) 'park'
 Check 'a text-only summary parks' (Outcome (Review @{ codex = "SEEN 1: the PR says so`nSEEN 2: done`nVERDICT: accept"; agy = $good })) 'park'
 Check 'a failed reviewer parks, whatever the other says' (Outcome (Review @{ codex = 'crash'; agy = $good })) 'park'
 Check 'unverified parks' (Outcome (Review @{ codex = 'VERDICT: unverified'; agy = $good })) 'park'
