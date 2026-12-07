@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "ai-toolkits": {
+      "source": {
+        "source": "github",
+        "repo": "luisfpires18/ai-toolkit"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "toolkit@ai-toolkits": true
+  }
+}
