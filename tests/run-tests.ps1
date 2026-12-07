@@ -72,6 +72,8 @@ Check 'missing key' (Get-Result $log 'RESULT') ''
 Check 'no limit' (Test-LimitHit $log) $false
 Add-Content $log "You've hit your session limit - resets 3pm"
 Check 'limit detected' (Test-LimitHit $log) $true
+Set-Content $log 'error: Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13m8s.'
+Check 'agy quota detected' (Test-LimitHit $log) $true
 
 Remove-Item $log
 Check 'stdin reaches the command, exit code returned' (Invoke-Agent 'findstr hello' "hello agent" $log 30 $env:TEMP) 0

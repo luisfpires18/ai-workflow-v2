@@ -10,6 +10,12 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     [IO.File]::WriteAllText($file, $prompt)
     $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
     $null = Invoke-Agent $cmd '' $log ($TimeoutMin * 60) $Repo $doing
+    # agy's Claude models have their own quota, separate from Gemini's.
+    if (Test-LimitHit $log) {
+        Say 'AGY GEMINI OUT OF USAGE. TRYING AGY WITH CLAUDE OPUS.'
+        Remove-Item $log   # else the Gemini error would make a Claude answer look like a limit hit
+        $null = Invoke-Agent ($cmd -replace 'gemini-4-neon-high', 'claude-opus-5-5-high') '' $log ($TimeoutMin * 60) $Repo $doing
+    }
     Remove-Item $file -ErrorAction SilentlyContinue
 }
 
