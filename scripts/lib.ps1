@@ -33,6 +33,8 @@ function Get-Result([string]$Log, [string]$Key) {
     $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + $Key + ':\s*([\w-]+)') | Select-Object -Last 1
     if ($m) { $m.Matches[0].Groups[1].Value.ToLower() } else { '' }
 }
+# A log can hold the echoed prompt (codex), so verdicts are read from $Log.answer: codex writes it itself (-o), others get a copy here.
+function Save-Answer([int]$Code, [string]$Log) { if ($Code -eq 0) { Copy-Item $Log "$Log.answer" } }
 
 # True when the end of the log looks like a usage or rate limit, or an API outage.
 function Test-LimitHit([string]$Log) {
