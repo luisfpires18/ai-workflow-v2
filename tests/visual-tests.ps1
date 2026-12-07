@@ -75,6 +75,8 @@ Check 'required: no triage answer counts as required' (Test-VisualRequired @() $
 $m = Get-Manifest "## Evidence`r`n<!-- - <ref> | x | visual -->`r`nHead: ``abc1234```r`n- ``a.mp4`` | jumps | Visual | 0.4-0.9, 2-2.5`r`n- check:t | speed | timing`r`n## Decisions`r`n- no"
 Check 'manifest: head, items, comments and later sections ignored' "$($m.head)|$($m.items.Count)|$($m.items[0].ref)|$($m.items[0].kind)|$($m.items[0].windows)|$($m.items[1].n)" 'abc1234|2|a.mp4|visual|0.4-0.9, 2-2.5|2'
 
+Check 'the PR template alone lists no evidence' (Get-Manifest (Get-Content -Raw (Join-Path $PSScriptRoot '../templates/github/pull_request_template.md'))).items.Count 0
+
 $t = @(Get-FrameTimes 1.2 '')
 function FrameError([double]$d, [string]$w) { try { $null = Get-FrameTimes $d $w; $false } catch { $true } }
 Check 'frames: a 1.2 s clip gives 6 times inside it' "$($t.Count)|$($t[0] -ge 0)|$($t[-1] -lt 1.2)" '6|True|True'
@@ -84,6 +86,7 @@ Check 'frames: long clip needs windows' (FrameError 60 '') $true
 Check 'frames: window past the end' (FrameError 5 '4-9') $true
 Check 'frames: more than 24' (FrameError 60 '1-3,5-7,9-11,13-15') $true
 
+Check 'check: an empty name proves nothing' (Test-CheckPassed '' 'ok   other') $false
 Check 'check: passing line' (Test-CheckPassed 'jump height' "ok   jump height`n") $true
 Check 'check: CI log line of a failing-case test' (Test-CheckPassed 'fails on error' "test`tRun`t2026-01-01T10:00:00Z PASS fails on error") $true
 Check 'check: absent' (Test-CheckPassed 'jump height' 'ok   other') $false

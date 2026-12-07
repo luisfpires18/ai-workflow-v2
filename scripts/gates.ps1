@@ -48,7 +48,7 @@ function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$is
         $checks = @($e.items | Where-Object { $_.ref -like 'check:*' })
         # `gh pr checks` names no test, so read what the CI runs printed.
         $ran = if ($checks) { (Get-LogTail "$base-checks$round.log" 100000000) + "`n" + ((gh run list --commit $e.head --json databaseId -q '.[].databaseId' | ForEach-Object { gh run view $_ --log }) -join "`n") }
-        foreach ($c in $checks) { $c.passed = Test-CheckPassed $c.ref.Substring(6) $ran }
+        foreach ($c in $checks) { $c.passed = Test-CheckPassed $c.ref.Substring(6).Trim() $ran }
         $v = Get-VisualReview $e.items "$base-evidence$round" $issueText "$base-visual$round"
     }
     $text = @("**Visual evidence review, round $round** (head $($e.head))")
