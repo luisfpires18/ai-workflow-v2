@@ -22,7 +22,7 @@ then, per milestone with no open issue left:
 - **Investigation** (standard only): `agy`, else `codex`, reads the repository and writes a brief of at most 80 lines for the planner. Neither installed: the planner investigates by itself.
 - **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer checks it. An issue with a "Plan accepted" comment skips the phase.
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
-- **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished, never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after that goes on with its findings posted. A PR still major after that parks: it never merges with a major finding.
+- **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after that goes on with its findings posted. A PR still major after that parks: it never merges with a major finding.
 - **Visual review**: see below.
 - **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
 - **High risk** (`risk:high`): CI and review run, then the owner merges.
@@ -69,7 +69,7 @@ Head: <commit sha of the capture>
 | Reviewer | How it gets files | Images and frames | Raw video | Raw audio |
 |---|---|---|---|---|
 | codex | `codex exec -C <repo> --sandbox read-only -i 1.png -i 2-t0ms.png -` | verified | no input mechanism | no input mechanism |
-| agy, `gemini-4-neon-high` | `agy --mode plan --settings prompts/agy-review-settings.json --add-dir <dir>`, opens each file | verified once; later probes hit the usage limit | failed: it named words not in the clip | failed: right for 3 beeps, "six" for 5 |
+| agy, `gemini-4-neon-high` | `agy --mode plan --output-format json --settings prompts/agy-review-settings.json --add-dir <dir>`, opens each file | **unverified** (usage limit); one screenshot read by hand | unverified (usage limit); failed by hand: it named words not in the clip | unverified (usage limit); failed by hand: right for 3 beeps, "six" for 5 |
 | claude (last resort) | `claude -p --tools Read,Grep,Glob --add-dir <dir>` | verified | no input mechanism | no input mechanism |
 
 So nothing is sent as video or audio. codex given a video with `-i` answers by running `ffmpeg` itself, which is not video input. A usage limit is detected at each review and never remembered; if a later probe shows new input support, the runner needs code for it.

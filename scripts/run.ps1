@@ -147,7 +147,6 @@ Say "WORKING IN $Repo"
 
 Push-Location $Repo
 try {
-
     foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
                    @('risk:high', 'B60205'), @('milestone-report', '0E8A16'), @('evidence:visual', '1D76DB')) {
         gh label create $l[0] --color $l[1] --force | Out-Null
