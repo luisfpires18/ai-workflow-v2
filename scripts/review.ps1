@@ -152,7 +152,7 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
     $unsure = @($results | Where-Object { $_.verdict -in 'unverified', 'incomplete', 'failed' })
     $park = ''; $findings = ''
     if ($rejected) { $findings = ($rejected | ForEach-Object { "$($_.name) rejects:`n$(Get-LogTail "$($_.log).answer" 3000)" }) -join "`n`n" }
-    elseif ($unsure) { $park = "Visual evidence is not verified: $(($unsure | ForEach-Object { "$($_.name) $($_.verdict) (``$($_.log)``)" }) -join ', ')." }
+    elseif ($unsure) { $park = "Visual evidence is not verified.`n`n$(($unsure | ForEach-Object { "$($_.name) $($_.verdict) (``$($_.log)``):`n$(Get-LogTail "$($_.log).answer" 3000)" }) -join "`n`n")" }
     elseif ($open) { $park = "Not verified: $(($open | ForEach-Object { "$($_.kind) of '$($_.criterion)' ($($_.ref))" }) -join '; '). Frames and numbers do not prove audio or timing; a passing ``check:`` test does." }
     elseif (-not @($results | Where-Object { $_.verdict -eq 'accept' })) { $park = 'No reviewer is available for the visual evidence.' }
     @{ results = $results; findings = $findings; park = $park }

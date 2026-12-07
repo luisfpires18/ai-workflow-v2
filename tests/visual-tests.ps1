@@ -191,7 +191,7 @@ Check 'accept without every observation parks' (Outcome (Review @{ codex = "SEEN
 Check 'accept without every frame of a clip parks' (Outcome (Review @{ codex = ($good -replace 'SEEN 2: 2-t500ms.*\n'); agy = $good })) 'park'
 Check 'a text-only summary parks' (Outcome (Review @{ codex = "SEEN 1: the PR says so`nSEEN 2: done`nVERDICT: accept"; agy = $good })) 'park'
 Check 'a failed reviewer parks, whatever the other says' (Outcome (Review @{ codex = 'crash'; agy = $good })) 'park'
-Check 'unverified parks' (Outcome (Review @{ codex = 'VERDICT: unverified'; agy = $good })) 'park'
+Check 'unverified parks, with what the reviewer said' ((Review @{ codex = "item 2 never leaves the ground`nVERDICT: unverified"; agy = $good }).park -match 'never leaves the ground') $true
 $null = Review @{ codex = "$good`nSECRET-CODEX"; agy = $good }
 Check 'no prompt holds another reviewer''s answer' ($global:asked['agy'] -match 'SECRET-CODEX') $false
 
