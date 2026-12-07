@@ -11,9 +11,9 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }
         Say "$($who.ToUpper()) IS $Doing..."
     }
-    $events = Join-Path $WorkDir '.git\runner-events.log'; $seen = 0; if (Test-Path (Split-Path $events) -PathType Container) { Set-Content $events $null }   # tools append progress lines while it exists
-    $in = [IO.Path]::GetTempFileName()
-    [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
+    $git = Join-Path $WorkDir '.git'; if (Test-Path $git -PathType Leaf) { $git = [IO.Path]::Combine($WorkDir, ((Get-Content $git -First 1) -replace '^gitdir: ')) }   # a worktree: .git is a file naming the real folder
+    $events = Join-Path $git 'runner-events.log'; $seen = 0; if (Test-Path $git -PathType Container) { Set-Content $events $null }   # tools append progress lines while it exists
+    $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
         $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
             -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
