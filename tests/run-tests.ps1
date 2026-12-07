@@ -84,6 +84,8 @@ Check 'failing command' (Invoke-Agent 'findstr nomatch' "hello" $log 30 $env:TEM
 Check 'step line names the tool' ("$(Invoke-Agent 'codex-not-installed' '' $log 30 $env:TEMP 'REVIEWING' 6>&1)" -match 'CODEX IS REVIEWING\.\.\.') $true
 $ev = Join-Path $env:TEMP "wf-ev-$PID"; New-Item -ItemType Directory "$ev\.git" -Force | Out-Null
 Check 'event lines a tool writes are printed' ("$(Invoke-Agent '(if exist .git\runner-events.log echo meshy is making a 3d model: x>> .git\runner-events.log)' '' $log 30 $ev 6>&1)" -match 'MESHY IS MAKING A 3D MODEL: X') $true
+Remove-Item "$ev\.git" -Recurse -Force; Set-Content "$ev\.git" 'gitdir: x'   # a worktree: .git is a file
+Check 'a worktree has no event log and still runs' (Invoke-Agent 'findstr hello' 'hello' $log 30 $ev) 0
 Remove-Item $ev -Recurse -Force
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later

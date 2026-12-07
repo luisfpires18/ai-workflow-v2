@@ -11,7 +11,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }
         Say "$($who.ToUpper()) IS $Doing..."
     }
-    $events = Join-Path $WorkDir '.git\runner-events.log'; $seen = 0; if (Test-Path (Split-Path $events)) { Set-Content $events $null }   # tools append progress lines while it exists
+    $events = Join-Path $WorkDir '.git\runner-events.log'; $seen = 0; if (Test-Path (Split-Path $events) -PathType Container) { Set-Content $events $null }   # tools append progress lines while it exists
     $in = [IO.Path]::GetTempFileName()
     [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
