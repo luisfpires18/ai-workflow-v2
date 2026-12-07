@@ -22,7 +22,7 @@ then, per milestone with no open issue left:
 - **Investigation** (standard only): `agy`, else `codex`, reads the repository and writes a brief of at most 80 lines for the planner. Neither installed: the planner investigates by itself.
 - **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer checks it. An issue with a "Plan accepted" comment skips the phase.
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
-- **Verdict** of a plan or PR review: accepted, or need changes. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor, or still open after that: the findings are posted and the work goes on; on a PR one fix session applies the minor ones first. Code and plan review findings never park an issue.
+- **Verdict** of a plan or PR review: accepted, or need changes. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after that goes on with its findings posted. A PR still major after that parks: it never merges with a major finding.
 - **Visual review**: see below.
 - **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
 - **High risk** (`risk:high`): CI and review run, then the owner merges.

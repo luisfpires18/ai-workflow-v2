@@ -63,8 +63,8 @@ function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$is
 
 # Works an open PR until it is merged, left to the owner, or parked. Returns '' or the reason to park.
 function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [string]$issueText, [string]$base) {
-    # Review findings never park. Major: a sub-issue, a fix, a new review (3 times at most). Minor: one fix, no new review.
-    # Only failing checks or CI park, after $tier.fix fixes. A visual rejection never merges: 3 fixes, then it parks.
+    # Major: a sub-issue, a fix, a new review; still major after 3 fixes parks, never merges. Minor: one fix, no new review.
+    # Failing checks or CI park after $tier.fix fixes. A visual rejection never merges: 3 fixes, then it parks.
     $reason = ''; $stop = $false; $rejects = 0
     $reviewer = 'nobody (small task)'; $review = $tier.review; $majors = 0; $fails = 0
     for ($round = 1; -not $stop -and -not $reason; $round++) {
@@ -90,10 +90,10 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             $open = if ($r.verdict -ne 'accept') { Get-LogTail $r.log }
             if ($r.verdict -eq 'major' -and $majors++ -lt 3) {
                 $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
+            } elseif ($r.verdict -eq 'major') { $reason = "PR #$pr still has major review findings from $reviewer after 3 fix rounds:`n`n$open"; break
             } elseif ($open) {
-                $review = $false
-                if ($r.verdict -eq 'minor') { $findings = $open }
-                gh pr comment $pr --body-file (Save-Body "$(if ($findings) { 'Minor findings' } else { 'Major findings still open after 3 fix rounds, not fixed. Findings' }) from ${reviewer}:`n`n$open") | Out-Null
+                $review = $false; $findings = $open
+                gh pr comment $pr --body-file (Save-Body "Minor findings from ${reviewer}:`n`n$open") | Out-Null
             }
         }
 
