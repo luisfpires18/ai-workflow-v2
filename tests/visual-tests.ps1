@@ -173,6 +173,7 @@ Check 'agy out of usage: codex alone, with the reason' "$(Outcome $v)|$(Ran)|$($
 $v = Review @{ codex = $quota; agy = $quota; claude = $good }
 Check 'neither available: claude, read-only on the evidence folder' "$(Outcome $v)|$(Ran)|$global:view" "accept|agy,claude,codex|$tmp\ev"
 Check 'conflict: the rejection wins' (Outcome (Review @{ codex = $good; agy = 'VERDICT: reject' })) 'reject'
+Check 'findings are the answer, not the prompt codex echoes' ((Review @{ codex = "echoed prompt`ntokens used`n1,234`nclipped`nVERDICT: reject"; agy = $quota }).findings -match 'echoed') $false
 Check 'a rejection without observations stays one, no fallback' "$(Outcome (Review @{ codex = 'VERDICT: reject'; agy = $quota }))|$(Ran)" 'reject|agy,codex'
 Check 'accept without every observation parks' (Outcome (Review @{ codex = "SEEN 1: 1.png ok`nVERDICT: accept"; agy = $good })) 'park'
 Check 'a text-only summary parks' (Outcome (Review @{ codex = "SEEN 1: the PR says so`nSEEN 2: done`nVERDICT: accept"; agy = $good })) 'park'
