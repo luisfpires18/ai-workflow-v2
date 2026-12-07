@@ -51,3 +51,11 @@ function Limit-Diff([string]$diff, [int]$Max = 200000) {
         if ($_.Length -le $Max) { $_ } else { "{0}`n[diff omitted: {1} chars, too large to review here]`n" -f ($_ -split "`n")[0], $_.Length }
     }) -join ''
 }
+
+# Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
+function Get-Prompt([string]$name, [hashtable]$vars) {
+    $t = Get-Content -Raw (Join-Path $root "prompts\$name.md")
+    $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')))
+    foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
+    $t
+}

@@ -163,6 +163,9 @@ Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1
 Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
 Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
 
+# --- PR loop and visual gate ---
+. (Join-Path $PSScriptRoot 'visual-tests.ps1')
+
 # --- project_plugins.py against a fake claude ---
 $pp = "$tmp\pp"; New-Item -ItemType Directory "$pp\.claude" -Force | Out-Null
 Set-Content "$pp\claude.cmd" "@echo off`r`necho %* >> `"%~dp0calls.log`"`r`necho []"
