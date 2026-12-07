@@ -93,7 +93,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             } elseif ($open) {
                 $review = $false
                 if ($r.verdict -eq 'minor') { $findings = $open }
-                gh pr comment $pr --body "$(if ($findings) { 'Minor findings' } else { 'Major findings still open after 3 fix rounds, not fixed. Findings' }) from ${reviewer}:`n`n$open" | Out-Null
+                gh pr comment $pr --body-file (Save-Body "$(if ($findings) { 'Minor findings' } else { 'Major findings still open after 3 fix rounds, not fixed. Findings' }) from ${reviewer}:`n`n$open") | Out-Null
             }
         }
 

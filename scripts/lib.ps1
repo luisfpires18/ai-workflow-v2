@@ -1,6 +1,7 @@
 # Helpers for run.ps1. Works on Windows PowerShell 5.1.
 
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
+function Save-Body([string]$text) { $file = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($file, $text); $file }   # for gh --body-file: quotes in findings break a command-line argument
 
 # Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
 # Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
@@ -10,18 +11,20 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }
         Say "$($who.ToUpper()) IS $Doing..."
     }
+    $events = Join-Path $WorkDir '.git\runner-events.log'; $seen = 0; if (Test-Path (Split-Path $events)) { Set-Content $events $null }   # tools append progress lines while it exists
     $in = [IO.Path]::GetTempFileName()
     [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
         $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
             -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
         $null = $p.Handle   # without this, ExitCode is empty on PowerShell 5.1
-        if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-            taskkill /T /F /PID $p.Id | Out-Null
-            return -1
-        }
+        do {
+            $done = $p.WaitForExit(5000)
+            Get-Content $events -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $seen | ForEach-Object { Say $_.ToUpper(); $seen++ }
+            if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; return -1 }
+        } until ($done)
         return $p.ExitCode
-    } finally { Remove-Item $in -ErrorAction SilentlyContinue }
+    } finally { Remove-Item $in, $events -ErrorAction SilentlyContinue }
 }
 
 # Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.

@@ -82,6 +82,9 @@ Check 'stdin reaches the command, exit code returned' (Invoke-Agent 'findstr hel
 Check 'output lands in the log' ((Get-Content -Raw $log).Trim()) 'hello agent'
 Check 'failing command' (Invoke-Agent 'findstr nomatch' "hello" $log 30 $env:TEMP) 1
 Check 'step line names the tool' ("$(Invoke-Agent 'codex-not-installed' '' $log 30 $env:TEMP 'REVIEWING' 6>&1)" -match 'CODEX IS REVIEWING\.\.\.') $true
+$ev = Join-Path $env:TEMP "wf-ev-$PID"; New-Item -ItemType Directory "$ev\.git" -Force | Out-Null
+Check 'event lines a tool writes are printed' ("$(Invoke-Agent '(if exist .git\runner-events.log echo meshy is making a 3d model: x>> .git\runner-events.log)' '' $log 30 $ev 6>&1)" -match 'MESHY IS MAKING A 3D MODEL: X') $true
+Remove-Item $ev -Recurse -Force
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later
 Remove-Item $log
@@ -157,12 +160,14 @@ Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Tes
 # --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
 . (Join-Path $scripts 'review.ps1')
 $global:verdicts = 'major', 'minor'; $global:calls = @()
-function gh { $global:calls += "$args"; if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}],"labels":[]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
+function gh { $global:calls += "$args" + $(if ($args -contains '--body-file') { ' ' + [IO.File]::ReadAllText($args[-1]) }); if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}],"labels":[]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
 function Get-Brief { 'b' }; function Get-Prompt { 'p' }; function Invoke-Claude { }; function Say { }; function Get-LogTail { 'F' }
 function Get-Verdict { $v, $global:verdicts = $global:verdicts; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
 Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1 'text' 'base') ''
 Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
 Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
+function gh { $global:calls += "$args" }; $global:calls = @()
+Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
 
 # --- PR loop and visual gate ---
 . (Join-Path $PSScriptRoot 'visual-tests.ps1')

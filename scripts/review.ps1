@@ -64,9 +64,9 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
 # Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
 # shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
 function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
-    $n = [int]((gh issue create --title $title --label wip --body "Part of #$parent.`n`n$findings") -split '/')[-1]
-    gh api "repos/{owner}/{repo}/issues/$parent/sub_issues" -F "sub_issue_id=$(gh api "repos/{owner}/{repo}/issues/$n" --jq .id)" | Out-Null
-    Say "MAJOR FINDINGS: SUB-ISSUE #$n OPENED, WORKING IT NOW."
+    $n = [int]((gh issue create --title $title --label wip --body-file (Save-Body "Part of #$parent.`n`n$findings")) -split '/')[-1]
+    if ($n) { gh api "repos/{owner}/{repo}/issues/$parent/sub_issues" -F "sub_issue_id=$(gh api "repos/{owner}/{repo}/issues/$n" --jq .id)" | Out-Null }
+    Say "MAJOR FINDINGS: $(if ($n) { "SUB-ISSUE #$n OPENED, WORKING IT NOW." } else { 'SUB-ISSUE NOT OPENED. FIXING THEM ANYWAY.' })"
     $n
 }
 
@@ -102,7 +102,7 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
         $findings = Get-LogTail $r.log
         if ($r.verdict -eq 'minor' -or $round -gt 3) {   # the code review is the gate, so the plan never parks on findings
-            gh issue comment $issue --body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings" | Out-Null
+            gh issue comment $issue --body-file (Save-Body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings") | Out-Null
             return ''
         }
         $sub = New-SubIssue $issue "Revise the plan of #$issue (review round $round)" $findings

@@ -73,10 +73,7 @@ function Get-Issue([int]$n) {
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0])"
     gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
-    $file = [IO.Path]::GetTempFileName()   # body from a file: quotes in findings break a command-line argument
-    [IO.File]::WriteAllText($file, "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``")
-    gh issue comment $n --body-file $file | Out-Null
-    Remove-Item $file
+    gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
 }
 
 # Step off whatever branch a session left behind, onto the latest default branch. Detached, because
