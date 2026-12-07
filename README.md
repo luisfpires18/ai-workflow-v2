@@ -9,10 +9,10 @@ There is no master session. `scripts/run.ps1` starts a fresh, lean agent process
 ```
 run.ps1, per issue (order: milestone due date, then the milestone's "## Tasks" list or issue number; dependencies respected):
   lint            no acceptance criteria: parked before any work
-  triage          only without a size label: haiku picks size and risk
+  triage          haiku picks size and risk when unknown, and whether the criteria need visual evidence
   investigation   findings as an issue comment, follow-up issues, close. No PR.
-  small           implement -> checks -> CI -> merge
-  standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix -> merge
+  small           implement -> checks -> CI -> visual review (if needed) -> merge
+  standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix -> visual review (if needed) -> merge
   large           split into child issues ("Part of #N"); the parent becomes an epic and closes with its children
 then, per milestone with no open issue left:
   close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
@@ -22,7 +22,8 @@ then, per milestone with no open issue left:
 - **Investigation** (standard only): `agy`, else `codex`, reads the repository and writes a brief of at most 80 lines for the planner. Neither installed: the planner investigates by itself.
 - **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer checks it. An issue with a "Plan accepted" comment skips the phase.
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
-- **Verdict** of a plan or PR review: accepted, or need changes. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor, or still open after that: the findings are posted and the work goes on; on a PR one fix session applies the minor ones first. Review findings never park an issue.
+- **Verdict** of a plan or PR review: accepted, or need changes. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor, or still open after that: the findings are posted and the work goes on; on a PR one fix session applies the minor ones first. Code and plan review findings never park an issue.
+- **Visual review**: see below.
 - **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
 - **High risk** (`risk:high`): CI and review run, then the owner merges.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
@@ -34,11 +35,44 @@ Enforced by the script, not by prose:
 - An issue without acceptance criteria is parked, not worked.
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
+- An issue that needs visual evidence is merged only after its reviewers accept that evidence.
 - The runner never closes a milestone and never merges a `risk:high` PR.
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
-Every agent also gets [prompts/rules.md](prompts/rules.md). Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md). Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
+
+## Visual evidence
+
+For criteria about something to see or hear (UI, gameplay, animation, movement, assets, audio). Required when the issue has the label `evidence:visual`, when triage does not answer `EVIDENCE: none` (no answer counts as required), or when the PR lists evidence. Nothing in the issue or PR switches it off.
+
+The implementer lists it in the PR body:
+
+```
+## Evidence
+Head: <commit sha of the capture>
+- <ref> | <criterion> | <visual|audio|timing> | <seconds, e.g. 0.4-0.9, 2.0-2.5>
+```
+
+- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the runner worktree (never committed), or `check:<test name>`.
+- The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence **parks** the issue. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
+- Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
+- `audio` and `timing` (smoothness too) are never judged from frames. They need `check:<name>`: a line of this round's `.ai/checks.sh` or CI run log must report that test as passed (`ok`, `PASS`, a tick), and the reviewer must confirm the test asserts the property. Otherwise the issue parks.
+- `codex` and `agy` (Gemini) each review alone and read-only. If neither is installed or has usage left, a read-only Claude Opus session reviews, marked as reduced independence. Nothing buys extra credits.
+- Any rejection wins: sub-issue, fix, new evidence, new review; after 3 fixes the issue parks. A reviewer that cannot tell, skips an item or fails parks it. Each round posts one PR comment with reviewers, models, observations and why one did not run.
+- Fun, feel and art direction are the owner's to judge.
+
+### What the reviewers can take in
+
+`.\tests\visual-smoke.ps1 [-Tool codex,agy,claude]` probes the real CLIs with the fixtures in `tests/fixtures/` (spends usage). Result of 2026-12-07, codex-cli 0.167.1 and agy 1.5.25 on Windows:
+
+| Reviewer | How it gets files | Images and frames | Raw video | Raw audio |
+|---|---|---|---|---|
+| codex | `codex exec -C <repo> --sandbox read-only -i 1.png -i 2-t0ms.png -` | verified | no input mechanism | no input mechanism |
+| agy, `gemini-4-neon-high` | `agy --mode plan --settings prompts/agy-review-settings.json --add-dir <dir>`, opens each file | verified once; later probes hit the usage limit | failed: it named words not in the clip | failed: right for 3 beeps, "six" for 5 |
+| claude (last resort) | `claude -p --tools Read,Grep,Glob --add-dir <dir>` | verified | no input mechanism | no input mechanism |
+
+So nothing is sent as video or audio. codex given a video with `-i` answers by running `ffmpeg` itself, which is not video input. A usage limit is detected at each review and never remembered; if a later probe shows new input support, the runner needs code for it.
 
 ## Writing issues
 
@@ -46,7 +80,7 @@ Title says what. Body says why and lists acceptance criteria. Shared context goe
 
 Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder.
 
-Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`. The issue form's Size, Type and Risk fields count the same. Triage runs only when the issue gives no size.
+Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`, `evidence:visual`. The issue form's Size, Type and Risk fields count the same.
 
 Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.
 
@@ -54,7 +88,7 @@ Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list i
 
 ## Run
 
-Needs `gh` (logged in), `git`, `claude`. Optional reviewers: `codex`, `agy`. The target repo needs a GitHub remote. Its folder may be on any branch, with uncommitted changes.
+Needs `gh` (logged in), `git`, `claude`, and `ffmpeg` for visual evidence. Optional reviewers: `codex`, `agy`. The target repo needs a GitHub remote. Its folder may be on any branch, with uncommitted changes.
 
 ```powershell
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
@@ -85,4 +119,4 @@ After installing, remove the `rtk hook claude` entry from `~/.claude/settings.js
 
 ## Security
 
-Agents run with `--permission-mode bypassPermissions`. Anyone who can write an issue on the repo can steer them: keep the repo private or restrict who can open issues. Reviewers run read-only.
+Agents run with `--permission-mode bypassPermissions`. Anyone who can write an issue on the repo can steer them: keep the repo private or restrict who can open issues. codex and agy reviewers, and every evidence review, run read-only; Claude as the last code or plan reviewer is only told to be.
