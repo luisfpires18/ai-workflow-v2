@@ -19,7 +19,7 @@ function Get-FrameTimes([double]$d, [string]$windows) {
         $a, $b = [double[]]($w -split '-')
         if ($a -ge $b -or $a -ge $d -or $b -gt $d + 0.05) { throw "has the window '$w' outside its $d s" }
         $last = [math]::Max(2, [math]::Min(7, [math]::Ceiling(($b - $a) / 0.25)))   # 3 to 8 frames
-        $end = [math]::Min($b, $d - 0.05)   # there is no frame at the very end
+        $end = [math]::Max(0.0, [math]::Min($b, $d - 0.05)); if ($end -lt $a) { throw "has the window '$w' in its last 50 ms, which has no frame" }
         0..$last | ForEach-Object { [math]::Round($a + ($end - $a) * $_ / $last, 3) }
     }) | Sort-Object -Unique
     if ($times.Count -gt 24) { throw 'needs more than 24 frames; narrow its windows' } else { $times }
@@ -71,7 +71,7 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
 function Test-CheckPassed([string]$name, [string]$log) {   # only a reported pass counts: absent, skipped or failed proves nothing
     $hits = @($log -split "`n" | ForEach-Object { $_ -replace '^.*\t\S+Z ' } |   # the prefix of `gh run view --log`
         Where-Object { $name -and $_ -match "(?<!\w)$([regex]::Escape($name))(?!\w)" } | ForEach-Object { $_.Replace($name, '') })
-    [bool]($hits -match '(?i)\b(ok|pass|passed)\b|[\u2713\u2714\u221A]') -and -not ($hits -match '(?i)\b(not ok|fail\w*|skip\w*|todo|error)\b')
+    [bool]($hits -match '(?i)\b(ok|pass|passed)\b|[\u2713\u2714\u221A]') -and -not ($hits -match '(?i)\b(not (ok|pass\w*)|fail\w*|skip\w*|todo|error)\b')
 }
 
 function Add-EvidenceExclude([string]$repo) {   # captures under .evidence/ are never committed, and outlive the worktree

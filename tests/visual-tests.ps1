@@ -86,6 +86,10 @@ $t = @(Get-FrameTimes 60 '10-11, 20-30')
 Check 'frames: only from the windows, 3 to 8 each' "$($t.Count)|$($t[0])|$($t[-1])" '13|10|30'
 Check 'frames: long clip needs windows' (FrameError 60 '') $true
 Check 'frames: window past the end' (FrameError 5 '4-9') $true
+Check 'frames: a 40 ms clip gives one frame at 0' "$(Get-FrameTimes 0.04 '')" '0'
+Check 'frames: a window in the last 50 ms has no frame' (FrameError 2.5 '2.48-2.5') $true
+$t = @(Get-FrameTimes 2.5 '2.4-2.5')
+Check 'frames: a window at the end stays inside it' "$($t[0])|$($t[-1])" '2.4|2.45'
 Check 'frames: more than 24' (FrameError 60 '1-3,5-7,9-11,13-15') $true
 
 Check 'check: an empty name proves nothing' (Test-CheckPassed '' 'ok   other') $false
@@ -93,6 +97,7 @@ Check 'check: passing line' (Test-CheckPassed 'jump height' "ok   jump height`n"
 Check 'check: CI log line of a failing-case test' (Test-CheckPassed 'fails on error' "test`tRun`t2026-01-01T10:00:00Z PASS fails on error") $true
 Check 'check: absent' (Test-CheckPassed 'jump height' 'ok   other') $false
 Check 'check: name without a result' (Test-CheckPassed 'jump height' 'collected jump height') $false
+Check 'check: not passed' (Test-CheckPassed 'jump speed' 'jump speed: not passed') $false
 Check 'check: skipped' (Test-CheckPassed 'jump height' 'ok 3 - jump height # SKIP') $false
 Check 'check: failed once' (Test-CheckPassed 'jump height' "ok jump height`nFAIL jump height") $false
 
