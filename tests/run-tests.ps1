@@ -126,6 +126,13 @@ Check 'gate: failing checks reported' ((Invoke-Checks 3 "$tmp\c3.log") -match 'e
 Pop-Location
 $ErrorActionPreference = $prev
 
+# --- milestone close-out counts the issues, not GitHub's counters ---
+function gh { $global:states }
+foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', $false), @('', $false))) {
+    $global:states = -split $c[0]
+    Check "milestone done: '$($c[0])'" (Test-MilestoneDone 1) $c[1]
+}
+
 # --- run.ps1 parses ---
 $errs = $null
 $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$errs)

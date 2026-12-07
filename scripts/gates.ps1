@@ -12,6 +12,12 @@ function Test-HasCriteria([string]$body) {
         ($body -match '(?im)^\**acceptance criteria\**:?\s*\r?\n+\s*\S')
 }
 
+# Counted from the issues themselves: the milestone's open_issues/closed_issues go stale when issues move.
+function Test-MilestoneDone([int]$number) {
+    $states = @(gh issue list --state all --milestone $number --limit 1000 --json state -q '.[].state')
+    ($states -contains 'CLOSED') -and ($states -notcontains 'OPEN')
+}
+
 # Checks gate: run the project's .ai/checks.sh on the PR branch. Returns '' on pass (or when the
 # project has no such file), else the failure text. A PR that edits the gate itself fails it,
 # because otherwise an agent could make its own checks pass by weakening them.
