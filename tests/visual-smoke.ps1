@@ -27,7 +27,7 @@ function Ask-Image([string]$who, [string]$question, [string[]]$files) {
 # A raw clip, which only agy has a way to open. It passes only if agy's own file read shows it, with no shell command.
 function Ask-Clip([string]$question) {
     $log = "$Repo.log"
-    $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" --add-dir `"$Repo`" --output-format stream-json -p `"Open the file a.mp4 in the current directory with view_file; run no commands. $question If you cannot see or hear it, say CANNOT. Do not write a plan; just answer.`""
+    $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --add-dir `"$Repo`" --output-format stream-json -p `"Open the file a.mp4 in the current directory with view_file; run no commands. $question If you cannot see or hear it, say CANNOT. Do not write a plan; just answer.`""
     $null = Invoke-Agent $cmd '' $log 300 $Repo
     $text = [IO.File]::ReadAllText($log)
     $answer = [regex]::Match($text, '"response":"((?:[^"\x5C]|\x5C.)*)"').Groups[1].Value

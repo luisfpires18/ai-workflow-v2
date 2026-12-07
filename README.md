@@ -69,7 +69,7 @@ Head: <commit sha of the capture>
 | Reviewer | How it gets files | Images and frames | Raw video | Raw audio |
 |---|---|---|---|---|
 | codex | `codex exec -C <repo> --sandbox read-only -i 1.png -i 2-t0ms.png -` | verified | no input mechanism | no input mechanism |
-| agy, `gemini-4-neon-high` | `agy --mode plan --output-format json --settings prompts/agy-review-settings.json --add-dir <dir>`, opens each file | **unverified** (usage limit); one screenshot read by hand | unverified (usage limit); failed by hand: it named words not in the clip | unverified (usage limit); failed by hand: right for 3 beeps, "six" for 5 |
+| agy, `gemini-4-carbon-high` | `agy --mode plan --output-format json --settings prompts/agy-review-settings.json --add-dir <dir>`, opens each file | **unverified** (usage limit); one screenshot read by hand | unverified (usage limit); failed by hand: it named words not in the clip | unverified (usage limit); failed by hand: right for 3 beeps, "six" for 5 |
 | claude (last resort) | `claude -p --tools Read,Grep,Glob --add-dir <dir>` | verified | no input mechanism | no input mechanism |
 
 So nothing is sent as video or audio. codex given a video with `-i` answers by running `ffmpeg` itself, which is not video input. A usage limit is detected at each review and never remembered; if a later probe shows new input support, the runner needs code for it.

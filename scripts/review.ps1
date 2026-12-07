@@ -12,10 +12,10 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     # agy ignores stdin: the prompt is a file for the run only, not under .git (in a worktree that is a file).
     $file = Join-Path $Repo '.runner-prompt.md'
     [IO.File]::WriteAllText($file, $prompt)
-    $cmd = "agy --mode plan --model gemini-4-neon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
+    $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
     if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
-    foreach ($model in 'gemini-4-neon-high', 'claude-opus-5-5-high') {
-        $code = Invoke-Agent ($cmd -replace 'gemini-4-neon-high', $model) '' $log ($TimeoutMin * 60) $Repo $doing
+    foreach ($model in 'gemini-4-carbon-high', 'claude-opus-5-5-high') {
+        $code = Invoke-Agent ($cmd -replace 'gemini-4-carbon-high', $model) '' $log ($TimeoutMin * 60) $Repo $doing
         # agy's log can repeat prompt text, so its answer is only the "response" of the result a finished run prints.
         $result = Select-String -Path $log -Pattern '^\{"conversation_id"' | Select-Object -Last 1 | ForEach-Object { $_.Line | ConvertFrom-Json }
         if ($code -eq 0 -and $result.status -eq 'SUCCESS') { [IO.File]::WriteAllText("$log.answer", [string]$result.response); break }   # finished: its words are no limit
@@ -137,7 +137,7 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
     $prompt = Get-Prompt 'visual-review' @{ DIR = $dir; ITEMS = $list -join "`n"; ISSUE_TEXT = $issueText }; $results = @()
     foreach ($name in 'codex', 'agy', 'claude') {
         if (-not $mine -or ($name -eq 'claude' -and @($results | Where-Object { $_.verdict -ne 'unavailable' }))) { break }
-        $r = @{ name = $name; model = @{ codex = 'default'; agy = 'gemini-4-neon-high'; claude = 'opus' }[$name]; verdict = 'unavailable'; why = 'not installed'; seen = @(); log = "$logBase-$name.log" }
+        $r = @{ name = $name; model = @{ codex = 'default'; agy = 'gemini-4-carbon-high'; claude = 'opus' }[$name]; verdict = 'unavailable'; why = 'not installed'; seen = @(); log = "$logBase-$name.log" }
         $results += $r
         if ($installed -notcontains $name) { continue }
         if ($name -eq 'claude') { Save-Answer (Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir) $r.log }
