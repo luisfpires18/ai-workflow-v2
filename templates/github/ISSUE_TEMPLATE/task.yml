@@ -20,7 +20,7 @@ body:
     id: risk
     attributes:
       label: Risk
-      description: High = a mistake is costly or hard to undo (saves, auth, payments, migrations, deleting data, deploy config). High waits for you to merge.
+      description: High = only for apps with a live production environment, where a mistake would really disrupt it (auth, payments, migrations, deleting data, deploy config). High waits for you to merge.
       options: [Low, Medium, High]
     validations: {required: true}
   - type: textarea
