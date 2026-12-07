@@ -70,8 +70,8 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
 
 function Test-CheckPassed([string]$name, [string]$log) {   # only a reported pass counts: absent, skipped or failed proves nothing
     $hits = @($log -split "`n" | ForEach-Object { $_ -replace '^.*\t\S+Z ' } |   # the prefix of `gh run view --log`
-        Where-Object { $_ -match "(?<!\w)$([regex]::Escape($name))(?!\w)" } | ForEach-Object { $_.Replace($name, '') })
-    $name -and ($hits -match '(?i)\b(ok|pass|passed)\b|[\u2713\u2714\u221A]') -and -not ($hits -match '(?i)\b(not ok|fail\w*|skip\w*|todo|error)\b')
+        Where-Object { $name -and $_ -match "(?<!\w)$([regex]::Escape($name))(?!\w)" } | ForEach-Object { $_.Replace($name, '') })
+    [bool]($hits -match '(?i)\b(ok|pass|passed)\b|[\u2713\u2714\u221A]') -and -not ($hits -match '(?i)\b(not ok|fail\w*|skip\w*|todo|error)\b')
 }
 
 function Add-EvidenceExclude([string]$repo) {   # captures under .evidence/ are never committed, and outlive the worktree
