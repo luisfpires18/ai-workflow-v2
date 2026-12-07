@@ -1,4 +1,4 @@
-You work unattended. Pull request #{{PR}} for issue #{{ISSUE}} (branch `issue-{{ISSUE}}`) was rejected by CI or by a reviewer.
+You work unattended. Pull request #{{PR}} for issue #{{ISSUE}} (branch `issue-{{ISSUE}}`) failed CI or got findings from a reviewer.
 
 Goal: the same PR, with every correct finding fixed.
 

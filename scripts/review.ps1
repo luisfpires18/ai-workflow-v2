@@ -38,7 +38,7 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
 
 # Sends a review prompt to the first reviewer that answers: codex, then agy (Antigravity), then
 # claude opus. A reviewer that is not installed, fails or gives no verdict is skipped.
-# $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'reject' | ''; reviewer; log }.
+# $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log }.
 function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
     $verdict = ''; $log = ''
     foreach ($reviewer in 'codex', 'agy', 'claude') {
@@ -47,11 +47,20 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
         if ($reviewer -eq 'claude') { $null = Invoke-Claude $prompt $log 'opus' $Step[0] } else { Invoke-Reader $reviewer $prompt $log $Step[0] }
         $verdict = Get-Result $log 'VERDICT'
         $name = if ($reviewer -eq 'claude') { 'OPUS' } else { $reviewer.ToUpper() }
-        if ($verdict -in 'accept', 'reject') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { 'NEED CHANGES' })"; break }
+        if ($verdict -in 'accept', 'minor', 'major') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { "NEED CHANGES ($($verdict.ToUpper()))" })"; break }
         $verdict = ''
         if (Test-LimitHit $log) { Say "$name OUT OF USAGE. TRYING THE NEXT REVIEWER." } else { Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER." }
     }
     @{ verdict = $verdict; reviewer = $reviewer; log = $log }
+}
+
+# Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
+# shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
+function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
+    $n = [int]((gh issue create --title $title --label wip --body "Part of #$parent.`n`n$findings") -split '/')[-1]
+    gh api "repos/{owner}/{repo}/issues/$parent/sub_issues" -F "sub_issue_id=$(gh api "repos/{owner}/{repo}/issues/$n" --jq .id)" | Out-Null
+    Say "MAJOR FINDINGS: SUB-ISSUE #$n OPENED, WORKING IT NOW."
+    $n
 }
 
 # Code review of a PR.
@@ -61,16 +70,18 @@ function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase)
 }
 
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
-# "## Plan" comment, a reviewer accepts or rejects it, the planner revises once. Returns '' when a plan is accepted, else the reason to park.
+# "## Plan" comment, a reviewer accepts it or asks for changes. Major: a sub-issue, the planner revises, a new review (3 times at most).
+# Minor, or still open after that: the findings go to the implementer. Returns '' to go on, else the reason to park.
 # An issue that already carries a "Plan accepted" comment skips the phase (resume, or the owner's own plan).
 function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
-    $findings = 'None. This is the first draft.'
-    for ($round = 0; ; $round++) {
+    $findings = 'None. This is the first draft.'; $sub = 0
+    for ($round = 1; ; $round++) {
         $comments = @((gh issue view $issue --json comments | ConvertFrom-Json).comments | ForEach-Object { [string]$_.body })
         if ($comments | Where-Object { $_ -match '^\s*Plan accepted' }) { return '' }
-        if ($round -eq 0) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
+        if ($round -eq 1) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
 
         $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' 'PLANNING', 'PLAN' -ProjectTools
+        if ($sub) { gh issue close $sub --comment "Plan of #$issue revised." | Out-Null }
         $issueNow = gh issue view $issue --json comments,labels | ConvertFrom-Json
         if (@($issueNow.labels | ForEach-Object { $_.name }) -contains 'needs-human') { return '' }   # the planner parked it
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
@@ -81,8 +92,12 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
             gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
             return ''
         }
-        if ($r.verdict -ne 'reject') { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
+        if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
         $findings = Get-LogTail $r.log
-        if ($round -ge 1) { return "The plan was still rejected after one revision. Last findings:`n`n$findings" }
+        if ($r.verdict -eq 'minor' -or $round -gt 3) {   # the code review is the gate, so the plan never parks on findings
+            gh issue comment $issue --body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings" | Out-Null
+            return ''
+        }
+        $sub = New-SubIssue $issue "Revise the plan of #$issue (review round $round)" $findings
     }
 }

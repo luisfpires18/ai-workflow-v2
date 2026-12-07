@@ -153,6 +153,16 @@ $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
 
+# --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
+. (Join-Path $scripts 'review.ps1')
+$global:verdicts = 'major', 'minor'; $global:calls = @()
+function gh { $global:calls += "$args"; if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}],"labels":[]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
+function Get-Brief { 'b' }; function Get-Prompt { 'p' }; function Invoke-Claude { }; function Say { }; function Get-LogTail { 'F' }
+function Get-Verdict { $v, $global:verdicts = $global:verdicts; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
+Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1 'text' 'base') ''
+Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
+Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
+
 # --- project_plugins.py against a fake claude ---
 $pp = "$tmp\pp"; New-Item -ItemType Directory "$pp\.claude" -Force | Out-Null
 Set-Content "$pp\claude.cmd" "@echo off`r`necho %* >> `"%~dp0calls.log`"`r`necho []"

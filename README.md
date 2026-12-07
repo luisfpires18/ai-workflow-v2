@@ -12,7 +12,7 @@ run.ps1, per issue (order: milestone due date, then the milestone's "## Tasks" l
   triage          only without a size label: haiku picks size and risk
   investigation   findings as an issue comment, follow-up issues, close. No PR.
   small           implement -> checks -> CI -> merge
-  standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix (max 2) -> merge
+  standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix -> merge
   large           split into child issues ("Part of #N"); the parent becomes an epic and closes with its children
 then, per milestone with no open issue left:
   close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
@@ -20,9 +20,10 @@ then, per milestone with no open issue left:
 
 - **Checks** are the project's `.ai/checks.sh`, run by the runner on the PR branch. A PR that edits that file fails. No such file: skipped.
 - **Investigation** (standard only): `agy`, else `codex`, reads the repository and writes a brief of at most 80 lines for the planner. Neither installed: the planner investigates by itself.
-- **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer accepts or rejects it; one revision, then the issue is parked. An issue with a "Plan accepted" comment skips the phase.
+- **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer checks it. An issue with a "Plan accepted" comment skips the phase.
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
-- **Rejected** after the fix rounds, timed out, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
+- **Verdict** of a plan or PR review: accepted, or need changes. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor, or still open after that: the findings are posted and the work goes on; on a PR one fix session applies the minor ones first. Review findings never park an issue.
+- **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
 - **High risk** (`risk:high`): CI and review run, then the owner merges.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
 - **Small change without an issue**: ask Claude in a normal session. The runner is for issues.

@@ -223,8 +223,11 @@ try {
             $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
         }
 
-        for ($round = 0; $pr -and -not $stop -and -not $reason; $round++) {
-            $reviewer = 'nobody (small task)'
+        # Review findings never park. Major: a sub-issue, a fix, a new review (3 times at most). Minor: one fix, no new review.
+        # Only failing checks or CI park, after $tier.fix fixes.
+        $reviewer = 'nobody (small task)'; $review = $tier.review; $majors = 0; $fails = 0
+        for ($round = 1; $pr -and -not $stop -and -not $reason; $round++) {
+            $sub = 0
             $findings = Invoke-Checks $issue "$base-checks$round.log"
 
             # CI, if the repo has any.
@@ -237,11 +240,20 @@ try {
                 Say "CI DONE: $(if ($findings) { 'FAILED' } else { 'PASSED' })"
             }
 
-            if (-not $findings -and $tier.review) {
+            if ($findings) {
+                if (++$fails -gt $tier.fix) { $reason = "PR #$pr still failed its checks or CI after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
+            } elseif ($review) {
                 $r = Get-Review $issue $pr $issueText "$base-review$round"
                 $reviewer = $r.reviewer
-                if ($r.verdict -eq 'reject') { $findings = Get-LogTail $r.log }
-                elseif ($r.verdict -ne 'accept') { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
+                if (-not $r.verdict) { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
+                $open = if ($r.verdict -ne 'accept') { Get-LogTail $r.log }
+                if ($r.verdict -eq 'major' -and $majors++ -lt 3) {
+                    $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
+                } elseif ($open) {
+                    $review = $false
+                    if ($r.verdict -eq 'minor') { $findings = $open }
+                    gh pr comment $pr --body "$(if ($findings) { 'Minor findings' } else { 'Major findings still open after 3 fix rounds, not fixed. Findings' }) from ${reviewer}:`n`n$open" | Out-Null
+                }
             }
 
             if (-not $findings) {
@@ -258,9 +270,9 @@ try {
                 Say "#$issue MERGED."
                 break
             }
-            if ($round -ge $tier.fix) { $reason = "PR #$pr was still rejected after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
 
-            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 1) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
+            $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 2) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
+            if ($sub) { gh issue close $sub --comment "Fixed on PR #$pr." | Out-Null }
             $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
         }
 

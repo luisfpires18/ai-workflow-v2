@@ -11,7 +11,7 @@ Context: `gh issue view {{ISSUE}} --comments`, the milestone description, the re
 
 Guidance:
 - Prefer the repo's existing code and conventions over new ones.
-- If the issue has a `## Plan` comment, follow the latest one; it was reviewed. Without one, plan first when the approach is not obvious.
+- If the issue has a `## Plan` comment, follow the latest one; it was reviewed. If a `Plan accepted` comment lists open findings, settle each one in the code. Without one, plan first when the approach is not obvious.
 - Commit after each working step, so an interrupted run can continue.
 - Split a file that has two jobs.
 - Verify the way a user would, not only with unit tests, and say how.
