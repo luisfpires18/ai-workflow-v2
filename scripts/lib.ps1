@@ -35,7 +35,8 @@ function Get-Result([string]$Log, [string]$Key) {
 function Test-LimitHit([string]$Log) {
     if (-not (Test-Path $Log)) { return $false }
     $tail = (Get-Content $Log -Tail 30) -join "`n"
-    $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|quota reached|overloaded|API Error'
+    # An agent that printed its RESULT line finished; limit words above it are its own prose.
+    $tail -notmatch '(?m)^RESULT: \w' -and $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|quota reached|overloaded|API Error'
 }
 
 function Get-LogTail([string]$Log, [int]$Chars = 6000) {
