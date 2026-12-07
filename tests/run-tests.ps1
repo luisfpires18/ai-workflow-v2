@@ -140,7 +140,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'next-issue.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }
@@ -150,7 +150,8 @@ Check 'run.ps1 never reuses a parameter name in another case' (@($reused).Count)
 $big = "diff --git a/x b/x`n+" + ('y' * 50) + "`ndiff --git a/z b/z`n+ok"
 Check 'Limit-Diff cuts only the oversized file' (Limit-Diff $big 40) "diff --git a/x b/x`n[diff omitted: 71 chars, too large to review here]`ndiff --git a/z b/z`n+ok"
 $root = Split-Path $PSScriptRoot -Parent
-$used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+$used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')) + (Get-Content -Raw (Join-Path $scripts 'gates.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+Check 'the plan prompt asks for evidence' ([bool]((Get-Content -Raw (Join-Path $root 'prompts\plan.md')) -match 'the evidence that proves it')) $true
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
 
 # --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---

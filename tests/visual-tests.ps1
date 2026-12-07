@@ -1,20 +1,35 @@
 # PR loop and visual gate with fakes: no GitHub, no agents. Dot-sourced by run-tests.ps1 (uses Check, $scripts).
-. (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1')
+. (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1'); . (Join-Path $scripts 'evidence.ps1')
+$base = Join-Path $env:TEMP "wf-loop-$PID"
 
 # --- the PR loop ---
-function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0 }
+function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0; if ("$args" -match '^run list') { '99' } elseif ("$args" -match '^run view') { "t`tRun`t2026-01-01T00:00:00Z ok speed" } }
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
 function Invoke-Checks { $global:checks }
 function Invoke-Agent { 0 }
-function Get-Review { $v, $global:verdicts = $global:verdicts; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
+function Get-Review { $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
 function Invoke-Claude { $global:fixes++ }
 function Get-Issue { @{ labelNames = @() } }
 function New-SubIssue { $global:calls += 'sub-issue'; 7 }
 function Get-LogTail { 'F' }
 function Get-Prompt { 'p' }
-function Loop([string[]]$verdicts = 'accept', [string[]]$labels = @(), [string]$failing = '') {
+# One letter per round of the visual gate: a accept, r reject, p park (unverified), m missing evidence, s stale.
+function Get-Evidence {
+    $global:collected++; $state, $global:visual = $global:visual; $global:state = $state
+    @{ head = 'abc'; items = @(@{ n = 1; ref = 'shot.png'; kind = 'visual'; criterion = 'button'; sha256 = 'f00' }, @{ n = 2; ref = 'check:speed'; kind = 'timing'; criterion = 'speed' })
+       park = $(if ($state -eq 'm') { 'missing' }); reject = $(if ($state -eq 's') { 'stale' }) }
+}
+function Get-VisualReview($items) {
+    $global:reviews++; $global:passed = $items[1].passed
+    @{ park = $(if ($global:state -eq 'p') { 'unverified' }); findings = $(if ($global:state -eq 'r') { 'codex rejects: clipped' })
+       results = @(@{ name = 'codex'; model = 'gpt-x'; verdict = 'accept'; seen = 'SEEN 1: 1.png fine' }, @{ name = 'agy'; model = 'gemini'; verdict = 'unavailable'; why = 'out of usage' }) }
+}
+function Loop([string[]]$verdicts = 'accept', [string[]]$labels = @(), [string]$failing = '', [string[]]$visual = @()) {
     $global:calls = @(); $global:fixes = 0; $global:verdicts = $verdicts; $global:checks = $failing
-    Invoke-PrLoop 1 5 @{ labelNames = $labels } @{ review = $true; fix = 2 } 'sonnet' 'text' 'base'
+    $global:visual = $visual; $global:collected = 0; $global:reviews = 0
+    if ($visual) { $labels += 'evidence:visual'; Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
+    else { Set-Content "$base-triage.log" 'EVIDENCE: none' }
+    Invoke-PrLoop 1 5 @{ labelNames = $labels } @{ review = $true; fix = 2 } 'sonnet' 'text' $base
 }
 function Merges { @($global:calls -match '^pr merge').Count }
 
@@ -25,6 +40,24 @@ Check 'loop: major opens a sub-issue and calls the fixer' "$(@($global:calls -eq
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
 Check 'loop: high risk waits for the owner' "$(Loop -labels 'risk:high')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|0|1'
+
+# --- the visual gate in the loop ---
+$null = Loop
+Check 'gate: nothing visual means no collecting and no reviewer' "$global:collected|$global:reviews|$(Merges)" '0|0|1'
+Check 'gate: accept merges once and says who' "$(Loop -visual 'a')|$(Merges)|$(@($global:calls -match 'issue close 1 .*accepted by codex \(gpt-x\)').Count)" '|1|1'
+Check 'gate: a test named in the CI run log counts as passed' $global:passed $true
+$summary = Get-Content -Raw "$base-visual1.md"
+Check 'gate: summary on the PR and in the logs' "$(@($global:calls -match '^pr comment 5 --body-file').Count)|$($summary -match 'shot.png.*f00')|$($summary -match 'codex\*\* \(gpt-x\)')|$($summary -match 'out of usage')|$($summary -match 'Owner checks')" '1|True|True|True|True'
+Check 'gate: reject, fix, new collection and review, merge' "$(Loop -visual 'r', 'a')|$global:fixes|$global:collected|$global:reviews|$(Merges)" '|1|2|2|1'
+Check 'gate: a rejection opens and closes a sub-issue' "$(@($global:calls -eq 'sub-issue').Count)|$(@($global:calls -match '^issue close 7').Count)" '1|1'
+$why = Loop -visual 'r', 'r', 'r', 'r'
+Check 'gate: a fourth rejection parks, never merges' "$($why -match 'after 3 fix rounds')|$global:fixes|$(Merges)" 'True|3|0'
+Check 'gate: unverified parks without a fix' "$(Loop -visual 'p')|$global:fixes|$(Merges)" 'unverified|0|0'
+Check 'gate: missing evidence parks without reviewer or fix' "$(Loop -visual 'm')|$global:reviews|$global:fixes|$(Merges)" 'missing|0|0|0'
+Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
+Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
+Check 'gate: high risk is still left to the owner' "$(Loop -labels 'risk:high' -visual 'a')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|0|1'
+Remove-Item "$base-*"
 
 # --- evidence.ps1 ---
 . (Join-Path $scripts 'evidence.ps1')
@@ -42,13 +75,14 @@ Check 'required: no triage answer counts as required' (Test-VisualRequired @() $
 $m = Get-Manifest "## Evidence`r`n<!-- - <ref> | x | visual -->`r`nHead: ``abc1234```r`n- ``a.mp4`` | jumps | Visual | 0.4-0.9, 2-2.5`r`n- check:t | speed | timing`r`n## Decisions`r`n- no"
 Check 'manifest: head, items, comments and later sections ignored' "$($m.head)|$($m.items.Count)|$($m.items[0].ref)|$($m.items[0].kind)|$($m.items[0].windows)|$($m.items[1].n)" 'abc1234|2|a.mp4|visual|0.4-0.9, 2-2.5|2'
 
-$t = (Get-FrameTimes 1.2 '').times
+$t = @(Get-FrameTimes 1.2 '')
+function FrameError([double]$d, [string]$w) { try { $null = Get-FrameTimes $d $w; $false } catch { $true } }
 Check 'frames: a 1.2 s clip gives 6 times inside it' "$($t.Count)|$($t[0] -ge 0)|$($t[-1] -lt 1.2)" '6|True|True'
-Check 'frames: window plus 3 context' (Get-FrameTimes 60 '10-11').times.Count 8
-Check 'frames: context inside a window is dropped' (Get-FrameTimes 60 '25-35').times.Count 10
-Check 'frames: long clip needs windows' ([bool](Get-FrameTimes 60 '').error) $true
-Check 'frames: window past the end' ([bool](Get-FrameTimes 5 '4-9').error) $true
-Check 'frames: more than 24' ([bool](Get-FrameTimes 60 '1-3,5-7,9-11,13-15').error) $true
+$t = @(Get-FrameTimes 60 '10-11, 20-30')
+Check 'frames: only from the windows, 3 to 8 each' "$($t.Count)|$($t[0])|$($t[-1])" '13|10|30'
+Check 'frames: long clip needs windows' (FrameError 60 '') $true
+Check 'frames: window past the end' (FrameError 5 '4-9') $true
+Check 'frames: more than 24' (FrameError 60 '1-3,5-7,9-11,13-15') $true
 
 Check 'check: passing line' (Test-CheckPassed 'jump height' "ok   jump height`n") $true
 Check 'check: CI log line of a failing-case test' (Test-CheckPassed 'fails on error' "test`tRun`t2026-01-01T10:00:00Z PASS fails on error") $true
@@ -94,8 +128,7 @@ function Collect([string[]]$lines, [string]$at = $head) {
 $e = Collect '- shot.png | a | visual', '- https://github.com/other/repo/releases/download/v1/r.png | b | visual', '- .evidence/issue-1/clip.mp4 | c | visual'
 Check 'collect: PR file, release asset and local capture' "$($e.park)$($e.reject)|$($e.head -eq $head)|$(@($e.items | Where-Object { $_.sha256.Length -eq 64 }).Count)" '|True|3'
 Check 'collect: the asset comes from the repository in its URL' (@($global:calls -match 'release download v1 --repo other/repo -p r\.png').Count) 1
-Check 'collect: 6 frames named by millisecond' "$($e.items[2].frames.Count)|$($e.items[2].frames[0])|$(Test-Path "$tmp\ev1\$($e.items[2].frames[5])")" '6|3-t0ms.png|True'
-Check 'collect: manifest kept beside the copies' (Test-Path "$tmp\ev1\manifest.json") $true
+Check 'collect: 6 frames named by millisecond' "$($e.items[2].files.Count)|$($e.items[2].files[0])|$(Test-Path "$tmp\ev1\$($e.items[2].files[5])")" '6|3-t0ms.png|True'
 Check 'collect: none listed parks' ([bool](Collect 'None').park) $true
 foreach ($c in @('absent', '- .evidence/issue-1/no.png | a | visual'), @('empty', '- .evidence/issue-1/empty.png | a | visual'),
         @('not added by the PR', '- ../origin.git/HEAD | a | visual'), @('failed download', '- https://github.com/o/r/releases/download/gone/r.png | a | visual')) {
@@ -111,3 +144,65 @@ Check 'captures are copied out of the worktree' (Test-Path "$tmp\logs\worktree-e
 Pop-Location
 if (-not $realFfmpeg) { Remove-Item function:ffmpeg, function:ffprobe }
 $ErrorActionPreference = $prev
+
+# --- visual reviewers, with fake codex, agy and claude ---
+. (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1')
+$root = Split-Path $PSScriptRoot -Parent; $TimeoutMin = 1
+function Say { }
+$still = @{ n = 1; ref = 'a.png'; kind = 'visual'; criterion = 'button'; files = '1.png' }
+$clip = @{ n = 2; ref = 'b.mp4'; kind = 'visual'; criterion = 'jump'; files = '2-t0ms.png', '2-t500ms.png' }
+$good = "SEEN 1: 1.png a button`nSEEN 2: 2-t0ms.png a jump`nVERDICT: accept"
+$quota = 'error: Individual quota reached.'
+function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log $global:says[$name] }
+function Invoke-Reader($tool, $prompt, $log, $doing, $EvidenceDir, $Images) { $global:images[$tool] = $Images -join ' '; Fake $tool $prompt $log }
+function Invoke-Claude($prompt, $log, $model, $Step, [switch]$ProjectTools, $ViewDir) { $global:view = $ViewDir; Fake 'claude' $prompt $log }
+function Review($says, $items = @($still, $clip), $installed = @('codex', 'agy', 'claude')) {
+    $global:says = $says; $global:asked = @{}; $global:images = @{}; $global:view = ''
+    $script:round++
+    Get-VisualReview $items "$tmp\ev" 'issue text' "$tmp\r$script:round" $installed
+}
+function Ran { ($global:asked.Keys | Sort-Object) -join ',' }
+function Outcome($v) { if ($v.findings) { 'reject' } elseif ($v.park) { 'park' } else { 'accept' } }
+
+Check 'both reviewers accept' "$(Outcome (Review @{ codex = $good; agy = $good }))|$(Ran)" 'accept|agy,codex'
+Check 'frames are attached, not the clip' $global:images['codex'] '1.png 2-t0ms.png 2-t500ms.png'
+$v = Review @{ agy = $good } -installed 'agy', 'claude'
+Check 'codex missing: agy alone, with the reason' "$(Outcome $v)|$(Ran)|$($v.results[0].why)" 'accept|agy|not installed'
+$v = Review @{ codex = $good; agy = $quota }
+Check 'agy out of usage: codex alone, with the reason' "$(Outcome $v)|$(Ran)|$($v.results[1].why)" 'accept|agy,codex|out of usage'
+$v = Review @{ codex = $quota; agy = $quota; claude = $good }
+Check 'neither available: claude, read-only on the evidence folder' "$(Outcome $v)|$(Ran)|$global:view" "accept|agy,claude,codex|$tmp\ev"
+Check 'conflict: the rejection wins' (Outcome (Review @{ codex = $good; agy = 'VERDICT: reject' })) 'reject'
+Check 'a rejection without observations stays one, no fallback' "$(Outcome (Review @{ codex = 'VERDICT: reject'; agy = $quota }))|$(Ran)" 'reject|agy,codex'
+Check 'accept without every observation parks' (Outcome (Review @{ codex = "SEEN 1: 1.png ok`nVERDICT: accept"; agy = $good })) 'park'
+Check 'a text-only summary parks' (Outcome (Review @{ codex = "SEEN 1: the PR says so`nSEEN 2: done`nVERDICT: accept"; agy = $good })) 'park'
+Check 'a failed reviewer parks, whatever the other says' (Outcome (Review @{ codex = 'crash'; agy = $good })) 'park'
+Check 'unverified parks' (Outcome (Review @{ codex = 'VERDICT: unverified'; agy = $good })) 'park'
+$null = Review @{ codex = "$good`nSECRET-CODEX"; agy = $good }
+Check 'no prompt holds another reviewer''s answer' ($global:asked['agy'] -match 'SECRET-CODEX') $false
+
+$sound = @{ n = 1; ref = 'c.wav'; kind = 'audio'; criterion = 'click sound'; files = '1.wav' }
+$v = Review @{} -items @($sound)
+Check 'audio from a recording parks, naming it' "$($v.park -match 'click sound')|$(Ran)" 'True|'
+Check 'no reviewer at all parks' (Outcome (Review @{} -installed @('none'))) 'park'
+$test = @{ n = 1; ref = 'check:jump speed'; kind = 'timing'; criterion = 'speed'; passed = $true }
+Check 'a passed test the reviewer confirms' (Outcome (Review @{ codex = "SEEN 1: tests.py asserts it`nPROVES 1: yes`nVERDICT: accept"; agy = $quota } -items @($test))) 'accept'
+Check 'a test that does not assert the property parks' (Outcome (Review @{ codex = "SEEN 1: tests.py`nPROVES 1: no`nVERDICT: accept"; agy = $quota } -items @($test))) 'park'
+$test.passed = $false
+Check 'a test that did not pass parks without a reviewer' "$(Outcome (Review @{} -items @($test)))|$(Ran)" 'park|'
+
+# the real commands
+. (Join-Path $scripts 'review.ps1')
+$global:cmds = @()
+function Invoke-Agent($CommandLine, $Prompt, $Log, $TimeoutSec, $WorkDir) { $global:cmds += "$WorkDir> $CommandLine"; Set-Content $Log $quota; 0 }
+Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png', '2.png'
+Invoke-Reader agy 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png'
+Check 'codex: read-only, images attached, run from the evidence folder' ($global:cmds[0] -like "$tmp\ev> codex exec -C `"$Repo`" --sandbox read-only -i 1.png -i 2.png -") $true
+$added = $global:cmds[1].EndsWith('--add-dir "' + "$tmp\ev" + '"')
+Check 'agy: sees the evidence folder, and never swaps Gemini for Claude' "$($global:cmds.Count)|$added" '2|True'
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
+Invoke-Expression $ast.Find({ $args[0].Name -eq 'Invoke-Claude' }, $true).Extent.Text
+$MaxRetries = 0; $global:cmds = @(); $quota = 'fine'
+Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" | Out-Null
+Check 'claude: read-only tools and the evidence folder' ($global:cmds[0] -like "*--tools Read,Grep,Glob*--add-dir `"$tmp\ev`"*") $true
+Check 'claude: no write or shell tool' ($global:cmds[0] -match 'Bash|Edit|Write') $false

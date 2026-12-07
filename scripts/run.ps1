@@ -23,6 +23,7 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'review.ps1')
 . (Join-Path $PSScriptRoot 'gates.ps1')
+. (Join-Path $PSScriptRoot 'evidence.ps1')
 
 # What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
 $tiers = @{
@@ -39,7 +40,7 @@ if ($Only) { $MaxIssues = 1 }
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it.
 # $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
 # Returns the exit code (-1 = timed out).
-function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools) {
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
     # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
@@ -48,6 +49,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
     if ($ProjectTools -and (Test-Path (Join-Path $Repo '.claude\settings.json'))) {
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
+    if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
     if ($model) { $cmd += " --model $model" }
     if ($model -eq 'fable') { $cmd += ' --fallback-model opus' }
     for ($try = 0; $try -le $MaxRetries; $try++) {
@@ -143,13 +145,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
     }
 } finally { Pop-Location }
+Add-EvidenceExclude $Repo
 Say "WORKING IN $Repo"
 
 Push-Location $Repo
 try {
 
     foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
-                   @('risk:high', 'B60205'), @('milestone-report', '0E8A16')) {
+                   @('risk:high', 'B60205'), @('milestone-report', '0E8A16'), @('evidence:visual', '1D76DB')) {
         gh label create $l[0] --color $l[1] --force | Out-Null
     }
     # A crashed run leaves wip behind. One runner per repo, so any wip is stale.
@@ -186,8 +189,12 @@ try {
         }
         # Risk always comes from the issue; a forced size never lowers it.
         if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
-        if (-not $tiers.ContainsKey("$size")) {
+        $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown, and whether the criteria need visual evidence
+        if ($unsized -or ($tiers[$size].pr -and $info.labelNames -notcontains 'evidence:visual')) {
             $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING'
+            if ((Get-Result "$base-triage.log" 'EVIDENCE') -eq 'visual') { gh issue edit $issue --add-label 'evidence:visual' | Out-Null; $info.labelNames += 'evidence:visual' }
+        }
+        if ($unsized) {
             $size = Get-Result "$base-triage.log" 'SIZE'
             if (-not $tiers.ContainsKey("$size")) { $size = 'standard' }
             gh label create "size:$size" --color C5DEF5 --force | Out-Null
@@ -216,7 +223,6 @@ try {
         }
 
         if (-not $reason -and -not $stop -and $pr) { $reason = Invoke-PrLoop $issue $pr $info $tier $model $issueText $base }
-
         if ($reason) { Park $issue $reason $base } else { gh issue edit $issue --remove-label wip | Out-Null }
     }
 } finally {
@@ -226,6 +232,7 @@ try {
         git add -A; git commit -q -m 'runner: leftover of an interrupted session' | Out-Null
     }
     $dirty = [bool](git status --porcelain)
+    Save-Evidence $Repo $logDir
     Pop-Location
     if ($dirty) { Say "WORKTREE KEPT, IT HOLDS UNCOMMITTED WORK: $Repo" }
     else {

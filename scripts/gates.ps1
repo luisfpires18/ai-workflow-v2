@@ -1,5 +1,4 @@
-# Script-enforced gates, dot-sourced by run.ps1 (uses its $Repo, $default, $TimeoutMin, Invoke-Claude,
-# Get-Issue, Leave-Branch).
+# Script-enforced gates, dot-sourced by run.ps1 (uses its $Repo, $default, $TimeoutMin and functions).
 
 # Value under a "### Name" heading of an issue-form body ('' if absent or left empty).
 function Get-BodyField([string]$body, [string]$name) {
@@ -40,11 +39,33 @@ function Invoke-Checks([int]$issue, [string]$log) {
     "Project checks (.ai/checks.sh) failed with exit code $code. Output tail:`n`n" + (Get-LogTail $log 4000)
 }
 
+# The visual gate. Returns @{ park; findings; by }, all empty when the PR needs no evidence. Posts what happened on the PR.
+function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$issueText, [string]$base, [int]$round) {
+    if (-not (Test-VisualRequired $labels "$base-triage.log" (gh pr view $pr --json body | ConvertFrom-Json).body)) { return @{} }
+    $e = Get-Evidence $issue $pr "$base-evidence$round"
+    $v = @{ results = @(); park = $e.park; findings = $e.reject }
+    if (-not $e.park -and -not $e.reject) {
+        $checks = @($e.items | Where-Object { $_.ref -like 'check:*' })
+        # `gh pr checks` names no test, so read what the CI runs printed.
+        $ran = if ($checks) { (Get-LogTail "$base-checks$round.log" 100000000) + "`n" + ((gh run list --commit $e.head --json databaseId -q '.[].databaseId' | ForEach-Object { gh run view $_ --log }) -join "`n") }
+        foreach ($c in $checks) { $c.passed = Test-CheckPassed $c.ref.Substring(6) $ran }
+        $v = Get-VisualReview $e.items "$base-evidence$round" $issueText "$base-visual$round"
+    }
+    $text = @("**Visual evidence review, round $round** (head $($e.head))")
+    $text += $e.items | ForEach-Object { "$($_.n). ``$($_.ref)`` [$($_.kind)] $($_.criterion) $($_.sha256)" }
+    $text += $v.results | ForEach-Object { "- **$($_.name)** ($($_.model)$(if ($_.name -eq 'claude') { ', last resort, reduced independence' })): $($_.verdict) $($_.why)"; $_.seen | ForEach-Object { "  - $_" } }
+    $text += $v.findings, $v.park, "Logs: ``$base-*``. Owner checks, not judged here: fun, feel, art direction."
+    Set-Content "$base-visual$round.md" $text -Encoding UTF8   # the summary stays with the logs
+    gh pr comment $pr --body-file "$base-visual$round.md" | Out-Null
+    $v.by = (@($v.results | Where-Object { $_.verdict -eq 'accept' }) | ForEach-Object { "$($_.name) ($($_.model))" }) -join ', '
+    $v
+}
+
 # Works an open PR until it is merged, left to the owner, or parked. Returns '' or the reason to park.
 function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [string]$issueText, [string]$base) {
     # Review findings never park. Major: a sub-issue, a fix, a new review (3 times at most). Minor: one fix, no new review.
-    # Only failing checks or CI park, after $tier.fix fixes.
-    $reason = ''; $stop = $false
+    # Only failing checks or CI park, after $tier.fix fixes. A visual rejection never merges: 3 fixes, then it parks.
+    $reason = ''; $stop = $false; $rejects = 0
     $reviewer = 'nobody (small task)'; $review = $tier.review; $majors = 0; $fails = 0
     for ($round = 1; -not $stop -and -not $reason; $round++) {
         $sub = 0
@@ -76,17 +97,26 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             }
         }
 
+        if (-not $findings) {   # last, so it judges the head that would be merged
+            $v = Invoke-VisualGate $issue $pr $info.labelNames $issueText $base $round
+            if ($v.park) { $reason = $v.park; break }
+            if ($v.findings) {
+                if (++$rejects -gt 3) { $reason = "PR #$pr is still rejected on its visual evidence after 3 fix rounds:`n`n$($v.findings)"; break }
+                $findings = $v.findings; $sub = New-SubIssue $issue "Visual review findings on PR #$pr (round $round)" $findings
+            }
+        }
         if (-not $findings) {
+            $seen = if ($v.by) { " Visual evidence accepted by $($v.by)." }
             if ($info.labelNames -contains 'risk:high') {
                 gh issue edit $issue --remove-label wip --add-label needs-human | Out-Null
-                gh issue comment $issue --body "PR #$pr passed CI and review by $reviewer. High risk: the owner merges it." | Out-Null
+                gh issue comment $issue --body "PR #$pr passed CI and review by $reviewer.$seen High risk: the owner merges it." | Out-Null
                 Say "#$issue WAITS FOR OWNER APPROVAL (HIGH RISK)."
                 break
             }
             Leave-Branch   # step off the PR branch so it can be deleted
             gh pr merge $pr --squash --delete-branch | Out-Null
             if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
-            gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round." | Out-Null
+            gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round.$seen" | Out-Null
             Say "#$issue MERGED."
             break
         }
