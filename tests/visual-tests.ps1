@@ -165,7 +165,7 @@ $still = @{ n = 1; ref = 'a.png'; kind = 'visual'; criterion = 'button'; files =
 $clip = @{ n = 2; ref = 'b.mp4'; kind = 'visual'; criterion = 'jump'; files = '2-t0ms.png', '2-t500ms.png' }
 $good = "SEEN 1: 1.png a button`nSEEN 2: 2-t0ms.png on the ground`nSEEN 2: 2-t500ms.png in the air`nVERDICT: accept"
 $quota = 'error: Individual quota reached.'
-function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log $global:says[$name] }
+function Fake([string]$name, [string]$prompt, [string]$log) { $global:asked[$name] = $prompt; Set-Content $log "echoed prompt`n$($global:says[$name])"; Set-Content "$log.answer" $global:says[$name] }
 function Invoke-Reader($tool, $prompt, $log, $doing, $EvidenceDir, $Images) { $global:images[$tool] = $Images -join ' '; Fake $tool $prompt $log }
 function Invoke-Claude($prompt, $log, $model, $Step, [switch]$ProjectTools, $ViewDir) { $global:view = $ViewDir; Fake 'claude' $prompt $log }
 function Review($says, $items = @($still, $clip), $installed = @('codex', 'agy', 'claude')) {
@@ -185,7 +185,7 @@ Check 'agy out of usage: codex alone, with the reason' "$(Outcome $v)|$(Ran)|$($
 $v = Review @{ codex = $quota; agy = $quota; claude = $good }
 Check 'neither available: claude, read-only on the evidence folder' "$(Outcome $v)|$(Ran)|$global:view" "accept|agy,claude,codex|$tmp\ev"
 Check 'conflict: the rejection wins' (Outcome (Review @{ codex = $good; agy = 'VERDICT: reject' })) 'reject'
-Check 'findings are the answer, not the prompt codex echoes' ((Review @{ codex = "echoed prompt`ntokens used`n1,234`nclipped`nVERDICT: reject"; agy = $quota }).findings -match 'echoed') $false
+Check 'findings are the answer, not the prompt codex echoes' ((Review @{ codex = "clipped`nVERDICT: reject"; agy = $quota }).findings -match 'echoed') $false
 Check 'a rejection without observations stays one, no fallback' "$(Outcome (Review @{ codex = 'VERDICT: reject'; agy = $quota }))|$(Ran)" 'reject|agy,codex'
 Check 'accept without every observation parks' (Outcome (Review @{ codex = "SEEN 1: 1.png ok`nVERDICT: accept"; agy = $good })) 'park'
 Check 'accept without every frame of a clip parks' (Outcome (Review @{ codex = ($good -replace 'SEEN 2: 2-t500ms.*\n'); agy = $good })) 'park'
@@ -211,7 +211,7 @@ $global:cmds = @()
 function Invoke-Agent($CommandLine, $Prompt, $Log, $TimeoutSec, $WorkDir) { $global:cmds += "$WorkDir> $CommandLine"; Set-Content $Log $quota; 0 }
 Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png', '2.png'
 Invoke-Reader agy 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png'
-Check 'codex: read-only, images attached, run from the evidence folder' ($global:cmds[0] -like "$tmp\ev> codex exec -C `"$Repo`" --sandbox read-only -i 1.png -i 2.png -") $true
+Check 'codex: read-only, images attached, run from the evidence folder' ($global:cmds[0] -like "$tmp\ev> codex exec -o `"$tmp\cmd.log.answer`" -C `"$Repo`" --sandbox read-only -i 1.png -i 2.png -") $true
 $added = $global:cmds[1].EndsWith('--add-dir "' + "$tmp\ev" + '"')
 Check 'agy: sees the evidence folder, and never swaps Gemini for Claude' "$($global:cmds.Count)|$added" '2|True'
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
@@ -220,3 +220,27 @@ $MaxRetries = 0; $global:cmds = @(); $quota = 'fine'
 Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" | Out-Null
 Check 'claude: read-only tools and the evidence folder' ($global:cmds[0] -like "*--tools Read,Grep,Glob*--add-dir `"$tmp\ev`"*") $true
 Check 'claude: no write or shell tool' ($global:cmds[0] -match 'Bash|Edit|Write') $false
+
+# --- only a finished answer counts: the real Invoke-Reader, with fake processes that echo an acceptance ---
+. (Join-Path $scripts 'review.ps1')
+function codex { }; function agy { }; function claude { }
+function Invoke-Agent($CommandLine, $Prompt, $Log) {
+    Set-Content $Log "user`n$good"   # codex echoes the prompt; agy and claude may quote it
+    if ($CommandLine -match '^codex exec -o "([^"]+)"' -and $global:answer) { Set-Content $Matches[1] $global:answer }
+    $global:exit
+}
+function Invoke-Claude($prompt, $log) { Set-Content $log $good; -1 }
+function Ask { $script:round++; Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' }
+function Look { $script:round++; Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\v$script:round" @('codex', 'agy', 'claude') }
+$global:exit = 1; $global:answer = ''
+Set-Content "$tmp\crash.log" "user`n$good`nERROR: stream disconnected"
+Check 'crash after an echoed acceptance: no visual acceptance' (Get-VisualVerdict "$tmp\crash.log" @($still, $clip)) 'failed'
+Check 'crash after an echoed acceptance: no review verdict from any reviewer' (Ask).verdict ''
+$v = Look
+Check 'crash after an echoed acceptance: the visual gate parks, with no observations' "$(Outcome $v)|$(@($v.results.seen | Where-Object { $_ }).Count)" 'park|0'
+$global:answer = $good
+Check 'an answer file of a failed run is not a verdict' "$((Ask).verdict)|$(Outcome (Look))" '|park'
+$global:exit = 0; $global:answer = 'VERDICT: major'
+Check 'the verdict is the answer, not the echo' (Ask).verdict 'major'
+$global:answer = ''
+Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy'
