@@ -221,6 +221,9 @@ $MaxRetries = 0; $global:cmds = @(); $quota = 'fine'
 Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" | Out-Null
 Check 'claude: read-only tools and the evidence folder' ($global:cmds[0] -like "*--tools Read,Grep,Glob*--add-dir `"$tmp\ev`"*") $true
 Check 'claude: no write or shell tool' ($global:cmds[0] -match 'Bash|Edit|Write') $false
+function Invoke-Agent($CommandLine, $Prompt, $Log) { $global:cmds += $CommandLine; Set-Content $Log 'ok'; [int]($CommandLine -match 'fable') }
+$global:cmds = @(); Invoke-Claude 'p' "$tmp\cmd3.log" 'fable' 'X' | Out-Null
+Check 'fable that fails goes to opus at once' "$($global:cmds.Count)|$($global:cmds[1] -match '--model opus$')" '2|True'
 
 # --- only a finished answer counts: the real Invoke-Reader, with fake processes that echo an acceptance ---
 . (Join-Path $scripts 'review.ps1')

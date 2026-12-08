@@ -50,8 +50,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
-    if ($model) { $cmd += " --model $model" }
-    if ($model -eq 'fable') { $cmd += ' --fallback-model opus' }
+    if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
         if ($code -eq -1) { Say "$($model.ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
@@ -59,6 +58,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
             if ($Step[1]) { Say "$($model.ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
             return $code
         }
+        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus'); $try--; continue }
         Say "$($model.ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
         Start-Sleep -Seconds ($RetryWaitMin * 60)
     }
