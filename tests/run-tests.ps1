@@ -178,12 +178,12 @@ Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f
 
 # --- project_plugins.py against a fake claude ---
 $pp = "$tmp\pp"; New-Item -ItemType Directory "$pp\.claude" -Force | Out-Null
-Set-Content "$pp\claude.cmd" "@echo off`r`necho %* >> `"%~dp0calls.log`"`r`necho []"
-Set-Content "$pp\.claude\settings.json" '{"enabledPlugins":{"a@m":true,"b@m":false},"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"o/r"}}}}'
+Set-Content "$pp\claude.cmd" "@echo off`r`necho %* >> `"%~dp0calls.log`"`r`nif `"%2`"==`"list`" (echo [{`"id`":`"c@m`"}]) else (echo [])"
+Set-Content "$pp\.claude\settings.json" '{"enabledPlugins":{"a@m":true,"b@m":false,"c@m":true},"extraKnownMarketplaces":{"m":{"source":{"source":"github","repo":"o/r"}}}}'
 $oldPath = $env:PATH; $env:PATH = "$pp;$env:PATH"; $env:CLAUDE_PROJECT_DIR = $pp
 $null = python (Join-Path $root 'hooks\project_plugins.py')
 $env:PATH = $oldPath; Remove-Item Env:CLAUDE_PROJECT_DIR
-Check 'project plugins: adds the marketplace, installs only what is enabled' ((Get-Content "$pp\calls.log" | ForEach-Object { $_.Trim() }) -join '|') 'plugin list --json|plugin marketplace list --json|plugin marketplace add o/r|plugin install a@m --scope project'
+Check 'project plugins: updates what it has, adds the marketplace, installs only what is enabled' ((Get-Content "$pp\calls.log" | ForEach-Object { $_.Trim() }) -join '|') 'plugin list --json|plugin update c@m --scope project|plugin marketplace list --json|plugin marketplace add o/r|plugin install a@m --scope project'
 
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true

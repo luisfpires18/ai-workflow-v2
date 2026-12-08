@@ -1,4 +1,5 @@
-"""SessionStart hook: install the plugins the project's .claude/settings.json enables and this PC lacks.
+"""SessionStart hook: install the plugins the project's .claude/settings.json enables and this PC lacks,
+and update the ones it has.
 
 A marketplace this PC does not know is added from extraKnownMarketplaces in the same file.
 Never blocks the session: any failure is printed or ignored, and the exit code is always 0.
@@ -24,6 +25,8 @@ def main():
     if not wanted or not CLAUDE:
         return
     have = {plugin["id"] for plugin in json.loads(claude("list", "--json").stdout)}
+    for plugin in sorted(set(wanted) & have):
+        claude("update", plugin, "--scope", "project")  # a project's copy never updates by itself
     missing = [plugin for plugin in wanted if plugin not in have]
     if not missing:
         return
