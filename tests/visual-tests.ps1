@@ -7,7 +7,7 @@ function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0; if ("$args" -m
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
 function Invoke-Checks { $global:checks }
 function Invoke-Agent { 0 }
-function Get-Review { $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
+function Get-Review { $global:final = "$args" -match 'Final: True'; $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
 function Invoke-Claude { $global:fixes++ }
 function Get-Issue { @{ labelNames = @() } }
 function New-SubIssue { $global:calls += 'sub-issue'; 7 }
@@ -37,7 +37,9 @@ Check 'loop: accept returns no reason' (Loop) ''
 Check 'loop: accept merges once' (Merges) 1
 Check 'loop: major then accept merges' "$(Loop 'major', 'accept')|$(Merges)" '|1'
 Check 'loop: major opens a sub-issue and calls the fixer' "$(@($global:calls -eq 'sub-issue').Count)|$global:fixes" '1|1'
-Check 'loop: a fourth major parks, never merges' "$((Loop 'major', 'major', 'major', 'major') -match 'major review findings')|$global:fixes|$(Merges)" 'True|3|0'
+Check 'loop: major three times is reviewed by the usual reviewers' "$(Loop 'major', 'major', 'major')|$global:final" '|False'
+Check 'loop: a fourth major goes to the final reviewer, whose accept merges' "$(Loop 'major', 'major', 'major', 'major')|$global:final|$global:fixes|$(Merges)" '|True|3|1'
+Check 'loop: the final reviewer has no limit of fixes' "$(Loop 'major', 'major', 'major', 'major', 'major', 'major')|$global:fixes|$(Merges)" '|5|1'
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
 $global:heads = 'a', 'b', 'b', 'b'
@@ -53,10 +55,9 @@ $summary = Get-Content -Raw "$base-visual1.md"
 Check 'gate: summary on the PR and in the logs' "$(@($global:calls -match '^pr comment 5 --body-file').Count)|$($summary -match 'shot.png.*f00')|$($summary -match 'codex\*\* \(gpt-x\)')|$($summary -match 'out of usage')|$($summary -match 'Owner checks')" '1|True|True|True|True'
 Check 'gate: reject, fix, new collection and review, merge' "$(Loop -visual 'r', 'a')|$global:fixes|$global:collected|$global:reviews|$(Merges)" '|1|2|2|1'
 Check 'gate: a rejection opens and closes a sub-issue' "$(@($global:calls -eq 'sub-issue').Count)|$(@($global:calls -match '^issue close 7').Count)" '1|1'
-$why = Loop -visual 'r', 'r', 'r', 'r'
-Check 'gate: a fourth rejection parks, never merges' "$($why -match 'after 3 fix rounds')|$global:fixes|$(Merges)" 'True|3|0'
-Check 'gate: unverified parks without a fix' "$(Loop -visual 'p')|$global:fixes|$(Merges)" 'unverified|0|0'
-Check 'gate: missing evidence parks without reviewer or fix' "$(Loop -visual 'm')|$global:reviews|$global:fixes|$(Merges)" 'missing|0|0|0'
+Check 'gate: a fourth rejection goes to the final reviewer, fixes go on until it accepts' "$(Loop -visual 'r', 'r', 'r', 'r', 'r', 'a')|$global:final|$global:fixes|$(Merges)" '|True|4|1'
+Check 'gate: unverified goes to the final reviewer without a fix' "$(Loop -visual 'p', 'a')|$global:final|$global:fixes|$(Merges)" '|True|0|1'
+Check 'gate: evidence still missing for the final reviewer parks' "$(Loop -visual 'm', 'm')|$global:reviews|$global:fixes|$(Merges)" 'missing|0|0|0'
 Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
 Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
 Check 'gate: high risk is still left to the owner' "$(Loop -labels 'risk:high' -visual 'a')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|0|1'
@@ -218,7 +219,8 @@ Check 'agy: sees the evidence folder, and never swaps Gemini for Claude' "$($glo
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
 Invoke-Expression $ast.Find({ $args[0].Name -eq 'Invoke-Claude' }, $true).Extent.Text
 $MaxRetries = 0; $global:cmds = @(); $quota = 'fine'
-Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" | Out-Null
+Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" -Effort xhigh | Out-Null
+Check 'claude: the effort is passed on' ($global:cmds[0] -match ' --model opus --effort xhigh') $true
 Check 'claude: read-only tools and the evidence folder' ($global:cmds[0] -like "*--tools Read,Grep,Glob*--add-dir `"$tmp\ev`"*") $true
 Check 'claude: no write or shell tool' ($global:cmds[0] -match 'Bash|Edit|Write') $false
 function Invoke-Agent($CommandLine, $Prompt, $Log) { $global:cmds += $CommandLine; Set-Content $Log 'ok'; [int]($CommandLine -match 'fable') }
@@ -267,3 +269,11 @@ Check 'agy: Gemini out of quota in a code review tries Claude once' $global:runs
 $global:status = 'SUCCESS'
 $global:agy = "BRIEF-START`nfacts`nBRIEF-END"
 Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'
+
+# --- the final reviewer: opus at xhigh effort, alone ---
+function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$Effort|"; Set-Content $log $global:says['claude']; 0 }
+$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $r = Get-Verdict 'p' "$tmp\vfinal" 'X', 'Y' -Final
+Check 'final code review: only opus, at xhigh effort' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude-xhigh|xhigh|'
+$global:effort = ''; $global:says = @{ claude = "item 2 never leaves the ground`nVERDICT: unverified" }
+$v = Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\vfinal2" -Final -installed @('claude')
+Check 'final evidence review: what opus cannot verify goes to the fixer, no park' "$(Outcome $v)|$($v.findings -match 'never leaves the ground')|$global:effort" 'reject|True|xhigh|'

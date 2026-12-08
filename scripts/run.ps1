@@ -40,7 +40,7 @@ if ($Only) { $MaxIssues = 1 }
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it.
 # $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
 # Returns the exit code (-1 = timed out).
-function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir) {
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir, [string]$Effort) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
     # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
@@ -50,7 +50,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
-    if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) }
+    if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
         if ($code -eq -1) { Say "$($model.ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }

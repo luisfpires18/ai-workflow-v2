@@ -45,16 +45,16 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
 }
 
 # Sends a review prompt to the first reviewer that answers: codex, then agy (Antigravity), then
-# claude opus. A reviewer that is not installed, fails or gives no verdict is skipped.
+# claude opus, then opus at xhigh effort. A reviewer that is not installed, fails or gives no verdict is skipped. -Final: only the last.
 # $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log }.
-function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step) {
+function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [switch]$Final) {
     $verdict = ''; $log = ''
-    foreach ($reviewer in 'codex', 'agy', 'claude') {
-        if (-not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
+    foreach ($reviewer in $(if ($Final) { 'claude-xhigh' } else { 'codex', 'agy', 'claude', 'claude-xhigh' })) {
+        if (-not (Get-Command ($reviewer -replace '-xhigh') -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-$reviewer.log"
-        if ($reviewer -eq 'claude') { Save-Answer (Invoke-Claude $prompt $log 'opus' $Step[0]) $log } else { Invoke-Reader $reviewer $prompt $log $Step[0] }
+        if ($reviewer -like 'claude*') { Save-Answer (Invoke-Claude $prompt $log 'opus' $Step[0] -Effort ($reviewer -replace '^claude-?')) $log } else { Invoke-Reader $reviewer $prompt $log $Step[0] }
         $verdict = Get-Result "$log.answer" 'VERDICT'
-        $name = if ($reviewer -eq 'claude') { 'OPUS' } else { $reviewer.ToUpper() }
+        $name = ($reviewer -replace 'claude', 'opus' -replace '-', ' ').ToUpper()
         if ($verdict -in 'accept', 'minor', 'major') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { "NEED CHANGES ($($verdict.ToUpper()))" })"; break }
         $verdict = ''
         if (Test-LimitHit $log) { Say "$name OUT OF USAGE. TRYING THE NEXT REVIEWER." } else { Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER." }
@@ -71,9 +71,9 @@ function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
     $n
 }
 
-function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase) {
+function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase, [switch]$Final) {
     # shortcut: only huge single files are cut; a PR with very many big files can still overflow and get parked.
-    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW'
+    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW' -Final:$Final
 }
 
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
@@ -123,9 +123,9 @@ function Get-VisualVerdict([string]$log, $items) {
 }
 
 # codex and agy each review alone, claude only when neither can run. All take images only (tests/visual-smoke.ps1), so audio and
-# timing need a passed test. Returns @{ results; findings (a rejection, for the fixer); park (no honest verdict) }.
-function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$logBase,
-        [string[]]$installed = @('codex', 'agy', 'claude' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue })) {
+# timing need a passed test. Returns @{ results; findings (for the fixer); park (no honest verdict) }. -Final: only claude opus at xhigh effort judges, and what it cannot verify is a finding, not a park.
+function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$logBase, [switch]$Final,
+        [string[]]$installed = @($(if ($Final) { 'claude' } else { 'codex', 'agy', 'claude' }) | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue })) {
     $mine = @($items | Where-Object { if ($_.ref -like 'check:*') { $_.passed } else { $_.kind -eq 'visual' } }); $open = @($items | Where-Object { $mine -notcontains $_ })
     $images = @($mine | ForEach-Object { $_.files } | Where-Object { $_ })
     $list = foreach ($i in $items) {
@@ -140,7 +140,7 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
         $r = @{ name = $name; model = @{ codex = 'default'; agy = 'gemini-4-carbon-high'; claude = 'opus' }[$name]; verdict = 'unavailable'; why = 'not installed'; seen = @(); log = "$logBase-$name.log" }
         $results += $r
         if ($installed -notcontains $name) { continue }
-        if ($name -eq 'claude') { Save-Answer (Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir) $r.log }
+        if ($name -eq 'claude') { Save-Answer (Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir -Effort $(if ($Final) { 'xhigh' })) $r.log }
         else { Invoke-Reader $name $prompt $r.log 'REVIEWING THE EVIDENCE' $dir $images }
         $r.verdict = Get-VisualVerdict $r.log $mine; $r.why = if ($r.verdict -eq 'unavailable') { 'out of usage' }
         if ($name -eq 'codex' -and (Get-Content -Raw $r.log -ErrorAction SilentlyContinue) -match '(?m)^model: (\S+)') { $r.model = $Matches[1] }
@@ -155,5 +155,5 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
     elseif ($unsure) { $park = "Visual evidence is not verified.`n`n$(($unsure | ForEach-Object { "$($_.name) $($_.verdict) (``$($_.log)``):`n$(Get-LogTail "$($_.log).answer" 3000)" }) -join "`n`n")" }
     elseif ($open) { $park = "Not verified: $(($open | ForEach-Object { "$($_.kind) of '$($_.criterion)' ($($_.ref))" }) -join '; '). Frames and numbers do not prove audio or timing; a passing ``check:`` test does." }
     elseif (-not @($results | Where-Object { $_.verdict -eq 'accept' })) { $park = 'No reviewer is available for the visual evidence.' }
-    @{ results = $results; findings = $findings; park = $park }
+    @{ results = $results; findings = $(if ($Final) { "$findings$park" } else { $findings }); park = $(if (-not $Final) { $park }) }
 }
