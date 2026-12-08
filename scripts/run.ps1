@@ -208,7 +208,7 @@ try {
         $reason = ''                                             # non-empty = the runner parks the issue
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
         if (-not $reason -and -not ((Get-Issue $issue).labelNames -contains 'needs-human')) {
-            $null = Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools
+            foreach ($try in 1, 2) { if ((Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools) -ne -1) { break } }   # timed out: a fresh session continues the branch, once
         }
 
         $info2 = Get-Issue $issue
