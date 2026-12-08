@@ -43,6 +43,7 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
     foreach ($i in $m.items) {
         if ($i.kind -notin 'visual', 'audio', 'timing') { $r.reject = "Evidence ``$($i.ref)`` needs a kind: visual, audio or timing."; return $r }
         if ($i.ref -like 'check:*') { if ($i.kind -ne 'visual') { continue }; $r.reject = "Evidence ``$($i.ref)`` is visual: it needs an image or video, a test cannot show it."; return $r }
+        if ($i.kind -ne 'visual') { $r.reject = "Evidence ``$($i.ref)`` is $($i.kind): it needs a ``check:`` test, a recording or file does not prove it."; return $r }
         $src = ''
         if ($i.ref -match '^https://github\.com/([\w.-]+/[\w.-]+)/releases/download/([^/]+)/([^/?#]+)$') {
             $from = $Matches[1]; $tag = [uri]::UnescapeDataString($Matches[2]); $name = [uri]::UnescapeDataString($Matches[3])
@@ -57,9 +58,8 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
         Copy-Item -LiteralPath $src "$dir\$file"; $i.files = @($file); $i.sha256 = (Get-FileHash "$dir\$file").Hash.ToLower()
         ffmpeg -v error -xerror -i "$dir\$file" -f null -
         $clip = $ext -match '^\.(mp4|webm|mov|mkv|gif)$'
-        $unfit = $i.kind -eq 'visual' -and -not $clip -and $ext -notmatch '^\.(png|jpe?g|webp)$'
-        if ($LASTEXITCODE -ne 0 -or $unfit) { $r.park = "Evidence ``$($i.ref)`` cannot be read as an image or video."; return $r }
-        if ($i.kind -ne 'visual' -or -not $clip) { continue }
+        if ($LASTEXITCODE -ne 0 -or -not ($clip -or $ext -match '^\.(png|jpe?g|webp)$')) { $r.park = "Evidence ``$($i.ref)`` cannot be read as an image or video."; return $r }
+        if (-not $clip) { continue }
         try { $times = @(Get-FrameTimes ([double](ffprobe -v error -show_entries format=duration -of csv=p=0 "$dir\$file")) $i.windows) }
         catch { $r.reject = "Evidence ``$($i.ref)`` $($_.Exception.Message)."; return $r }
         $i.files = @($times | ForEach-Object { "$($i.n)-t$([int]($_ * 1000))ms.png"; ffmpeg -v error -y -ss "$_" -i "$dir\$file" -frames:v 1 "$dir\$($i.n)-t$([int]($_ * 1000))ms.png" })

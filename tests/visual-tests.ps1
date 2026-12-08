@@ -148,6 +148,7 @@ foreach ($c in @('absent', '- .evidence/issue-1/no.png | a | visual'), @('empty'
 Check 'collect: a commit of only the evidence file keeps it current' (Collect '- shot.png | a | visual' (Git2 rev-parse HEAD~1)).reject ''
 Check 'collect: any other commit after Head makes it stale' ((Collect '- .evidence/issue-1/clip.mp4 | a | visual' (Git2 rev-parse HEAD~1)).reject -match 'Stale') $true
 Check 'collect: a test is not visual evidence' ((Collect '- check:layout | a | visual').reject -match 'image or video') $true
+Check 'collect: a file is not audio or timing evidence, the fixer gets it' "$((Collect '- .evidence/issue-1/events.csv | a | timing').reject -match 'check:')|$((Collect '- shot.png | a | audio').park)" 'True|'
 Check 'collect: no kind is a manifest error' ((Collect '- shot.png | a').reject -match 'kind') $true
 
 New-Item -ItemType Directory "$tmp\logs" | Out-Null
