@@ -58,7 +58,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
             if ($Step[1]) { Say "$($model.ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
             return $code
         }
-        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus'); $try--; continue }
+        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus') -replace ' --effort \S+', ' --effort xhigh'; $try--; continue }
         Say "$($model.ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
         Start-Sleep -Seconds ($RetryWaitMin * 60)
     }

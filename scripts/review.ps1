@@ -2,9 +2,11 @@
 
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer.
 # $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
-function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images) {
+# $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id; then agy does not swap to its Claude models.
+function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model) {
     if ($tool -eq 'codex') {
-        $cmd = "codex exec -o `"$log.answer`" --sandbox read-only -"; $dir = $Repo
+        $m, $e = $Model -split ' '; $with = if ($Model) { " -m $m -c model_reasoning_effort=$e" }
+        $cmd = "codex exec$with -o `"$log.answer`" --sandbox read-only -"; $dir = $Repo
         # Images by relative name, run from the evidence folder: the line stays within cmd's limit.
         if ($EvidenceDir) { $cmd = "codex exec -o `"$log.answer`" -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
         if (Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing) { Remove-Item "$log.answer" -ErrorAction SilentlyContinue }; return   # failed: no answer
@@ -14,7 +16,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     [IO.File]::WriteAllText($file, $prompt)
     $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
     if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
-    foreach ($model in 'gemini-4-carbon-high', 'claude-opus-5-5-high') {
+    foreach ($model in $(if ($Model) { $Model } else { 'gemini-4-carbon-high', 'claude-opus-5-5-high' })) {
         $code = Invoke-Agent ($cmd -replace 'gemini-4-carbon-high', $model) '' $log ($TimeoutMin * 60) $Repo $doing
         # agy's log can repeat prompt text, so its answer is only the "response" of the result a finished run prints.
         $result = Select-String -Path $log -Pattern '^\{"conversation_id"' | Select-Object -Last 1 | ForEach-Object { $_.Line | ConvertFrom-Json }
@@ -44,22 +46,33 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     ''
 }
 
-# Sends a review prompt to the first reviewer that answers: codex, then agy (Antigravity), then
-# claude opus, then opus at xhigh effort. A reviewer that is not installed, fails or gives no verdict is skipped. -Final: only the last.
-# $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log }.
-function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [switch]$Final) {
-    $verdict = ''; $log = ''
-    foreach ($reviewer in $(if ($Final) { 'claude-xhigh' } else { 'codex', 'agy', 'claude', 'claude-xhigh' })) {
-        if (-not (Get-Command ($reviewer -replace '-xhigh') -ErrorAction SilentlyContinue)) { continue }
-        $log = "$logBase-$reviewer.log"
-        if ($reviewer -like 'claude*') { Save-Answer (Invoke-Claude $prompt $log 'opus' $Step[0] -Effort ($reviewer -replace '^claude-?')) $log } else { Invoke-Reader $reviewer $prompt $log $Step[0] }
+$ladder = @(   # one rung per review round of a plan or a PR, model and effort; round 6 is the emergency one
+    @{ codex = 'gpt-6-luna medium';    agy = 'gemini-4-hydrogen-medium'; claude = 'haiku high' }
+    @{ codex = 'gpt-6-luna high';      agy = 'gemini-4-hydrogen-high';   claude = 'sonnet medium' }
+    @{ codex = 'gpt-6.1-terra low';    agy = 'gemini-4-hydrogen-high';   claude = 'sonnet high' }
+    @{ codex = 'gpt-6.1-terra high';   agy = 'gemini-4-neon-low';        claude = 'opus medium' }
+    @{ codex = 'gpt-6.2-sol low';      agy = 'gemini-4-neon-medium';     claude = 'opus high' }
+    @{ codex = 'gpt-6.2-astra medium'; agy = 'gemini-4-neon-high';       claude = 'fable medium' }   # fable out: opus xhigh (Invoke-Claude)
+    @{ agy = 'claude-opus-5-5-high'; claude = 'fable medium' })   # after the emergency: agy's Claude, its own quota
+
+# One review round. codex and agy (Antigravity) each review alone with the rung's model; one that is not installed, fails or
+# gives no verdict is left out. claude reviews only when neither answered. After round 6 agy's Claude reviews alone. The stricter verdict wins.
+# $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log; findings (of all who did not accept) }.
+function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$Round = 1) {
+    $rung = $ladder[[Math]::Min($Round, 7) - 1]; $got = @(); $log = ''
+    foreach ($reviewer in 'codex', 'agy', 'claude') {
+        if ($reviewer -eq 'claude' -and $got) { break }
+        if (-not $rung[$reviewer] -or -not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
+        $log = "$logBase-$reviewer.log"; $model, $effort = $rung[$reviewer] -split ' '; $name = "$reviewer $($rung[$reviewer])".ToUpper()
+        if ($reviewer -eq 'claude') { Save-Answer (Invoke-Claude $prompt $log $model $Step[0] -Effort $effort) $log } else { Invoke-Reader $reviewer $prompt $log $Step[0] -Model $rung[$reviewer] }
         $verdict = Get-Result "$log.answer" 'VERDICT'
-        $name = ($reviewer -replace 'claude', 'opus' -replace '-', ' ').ToUpper()
-        if ($verdict -in 'accept', 'minor', 'major') { Say "$name $($Step[1]) DONE: $(if ($verdict -eq 'accept') { 'ACCEPTED' } else { "NEED CHANGES ($($verdict.ToUpper()))" })"; break }
-        $verdict = ''
-        if (Test-LimitHit $log) { Say "$name OUT OF USAGE. TRYING THE NEXT REVIEWER." } else { Say "$name GAVE NO VERDICT. TRYING THE NEXT REVIEWER." }
+        if ($verdict -in 'accept', 'minor', 'major') { $got += @{ verdict = $verdict; name = $name.ToLower(); log = $log } }
+        Say $(if ($verdict -eq 'accept') { "$name $($Step[1]) DONE: ACCEPTED" } elseif ($verdict -in 'minor', 'major') { "$name $($Step[1]) DONE: NEED CHANGES ($($verdict.ToUpper()))" }
+            elseif (Test-LimitHit $log) { "$name OUT OF USAGE. GOING ON WITHOUT IT." } else { "$name GAVE NO VERDICT. GOING ON WITHOUT IT." })
     }
-    @{ verdict = $verdict; reviewer = $reviewer; log = $log }
+    $open = @($got | Where-Object { $_.verdict -ne 'accept' })
+    @{ verdict = "$(@('major', 'minor', 'accept' | Where-Object { @($got | ForEach-Object { $_.verdict }) -contains $_ })[0])"; reviewer = @($got | ForEach-Object { $_.name }) -join ' and '; log = $log
+       findings = ($open | ForEach-Object { "$($_.name):`n$(Get-LogTail "$($_.log).answer")" }) -join "`n`n" }
 }
 
 # Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
@@ -71,13 +84,13 @@ function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
     $n
 }
 
-function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase, [switch]$Final) {
+function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase, [int]$Round = 1) {
     # shortcut: only huge single files are cut; a PR with very many big files can still overflow and get parked.
-    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW' -Final:$Final
+    Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW' -Round $Round
 }
 
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
-# "## Plan" comment, a reviewer accepts it or asks for changes. Major: a sub-issue, the planner revises, a new review (3 times at most).
+# "## Plan" comment, the round's reviewers accept it or ask for changes. Major: a sub-issue, the planner revises, the next round reviews (6 rounds, then claude once).
 # Minor, or still open after that: the findings go to the implementer. Returns '' to go on, else the reason to park.
 # An issue that already carries a "Plan accepted" comment skips the phase (resume, or the owner's own plan).
 function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
@@ -94,14 +107,14 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
         if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
 
-        $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW'
+        $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW' -Round $round
         if ($r.verdict -eq 'accept') {
             gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
             return ''
         }
         if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
-        $findings = Get-LogTail "$($r.log).answer"
-        if ($r.verdict -eq 'minor' -or $round -gt 3) {   # the code review is the gate, so the plan never parks on findings
+        $findings = $r.findings
+        if ($r.verdict -eq 'minor' -or $round -gt 6) {   # the code review is the gate, so the plan never parks on findings
             gh issue comment $issue --body-file (Save-Body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings") | Out-Null
             return ''
         }

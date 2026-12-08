@@ -63,10 +63,10 @@ function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$is
 
 # Works an open PR until it is merged, left to the owner, or parked. Returns '' or the reason to park.
 function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [string]$issueText, [string]$base) {
-    # Major: a sub-issue, a fix, a new review. Minor: one fix, no new review. A visual rejection: a fix, a new review.
-    # Still major or rejected after 3 fixes, or no verdict: opus at xhigh effort alone reviews from then on ($final), fix and review until it accepts. Failing checks or CI park after $tier.fix fixes.
+    # Each review is the next round of the ladder (Get-Verdict). Major: a sub-issue, a fix, the next round, until accepted. Minor: one fix, no new review.
+    # A visual rejection: a fix, a new review; after 3, or with no verdict, opus at xhigh effort alone judges the evidence ($final) until it accepts. Failing checks or CI park after $tier.fix fixes.
     $reason = ''; $stop = $false; $rejects = 0; $final = $false
-    $reviewer = 'nobody (small task)'; $review = $tier.review; $majors = 0; $fails = 0
+    $reviewer = 'nobody (small task)'; $review = $tier.review; $reviews = 0; $fails = 0
     for ($round = 1; -not $stop -and -not $reason; $round++) {
         $sub = 0; $head = gh pr view $pr --json headRefOid -q .headRefOid   # what this round checks and reviews; only it may merge
         $findings = Invoke-Checks $issue "$base-checks$round.log"
@@ -84,13 +84,12 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
         if ($findings) {
             if (++$fails -gt $tier.fix) { $reason = "PR #$pr still failed its checks or CI after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
         } elseif ($review) {
-            $r = Get-Review $issue $pr $issueText "$base-review$round" -Final:$final
+            $r = Get-Review $issue $pr $issueText "$base-review$round" -Round (++$reviews)
             $reviewer = $r.reviewer
             if (-not $r.verdict) { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
-            $open = if ($r.verdict -ne 'accept') { Get-LogTail "$($r.log).answer" }
-            if ($r.verdict -eq 'major' -and ($final -or $majors++ -lt 3)) {
+            $open = $r.findings
+            if ($r.verdict -eq 'major') {
                 $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
-            } elseif ($r.verdict -eq 'major') { Say 'STILL MAJOR AFTER 3 FIXES. OPUS XHIGH GIVES THE FINAL VERDICT.'; $final = $true; continue
             } elseif ($open) {
                 $review = $false; $findings = $open
                 gh pr comment $pr --body-file (Save-Body "Minor findings from ${reviewer}:`n`n$open") | Out-Null

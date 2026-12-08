@@ -7,7 +7,7 @@ function gh { $global:calls += "$args"; $global:LASTEXITCODE = 0; if ("$args" -m
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
 function Invoke-Checks { $global:checks }
 function Invoke-Agent { 0 }
-function Get-Review { $global:final = "$args" -match 'Final: True'; $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
+function Get-Review { $global:ladder = "$args" -replace '.*-Round (\d+).*', '$1'; $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l'; findings = $(if ($v -ne 'accept') { 'F' }) } }
 function Invoke-Claude { $global:fixes++ }
 function Get-Issue { @{ labelNames = @() } }
 function New-SubIssue { $global:calls += 'sub-issue'; 7 }
@@ -20,6 +20,7 @@ function Get-Evidence {
        park = $(if ($state -eq 'm') { 'missing' }); reject = $(if ($state -eq 's') { 'stale' }) }
 }
 function Get-VisualReview($items) {
+    $global:final = "$args" -match 'Final: True'
     $global:reviews++; $global:passed = $items[1].passed
     @{ park = $(if ($global:state -eq 'p') { 'unverified' }); findings = $(if ($global:state -eq 'r') { 'codex rejects: clipped' })
        results = @(@{ name = 'codex'; model = 'gpt-x'; verdict = 'accept'; seen = 'SEEN 1: 1.png fine' }, @{ name = 'agy'; model = 'gemini'; verdict = 'unavailable'; why = 'out of usage' }) }
@@ -37,9 +38,9 @@ Check 'loop: accept returns no reason' (Loop) ''
 Check 'loop: accept merges once' (Merges) 1
 Check 'loop: major then accept merges' "$(Loop 'major', 'accept')|$(Merges)" '|1'
 Check 'loop: major opens a sub-issue and calls the fixer' "$(@($global:calls -eq 'sub-issue').Count)|$global:fixes" '1|1'
-Check 'loop: major three times is reviewed by the usual reviewers' "$(Loop 'major', 'major', 'major')|$global:final" '|False'
-Check 'loop: a fourth major goes to the final reviewer, whose accept merges' "$(Loop 'major', 'major', 'major', 'major')|$global:final|$global:fixes|$(Merges)" '|True|3|1'
-Check 'loop: the final reviewer has no limit of fixes' "$(Loop 'major', 'major', 'major', 'major', 'major', 'major')|$global:fixes|$(Merges)" '|5|1'
+Check 'loop: every review is the next round of the ladder' "$(Loop 'major', 'major', 'major')|$global:ladder|$global:fixes|$(Merges)" '|4|3|1'
+Check 'loop: major never parks, fixes go on past round 6 until accepted' "$(Loop 'major', 'major', 'major', 'major', 'major', 'major', 'major')|$global:ladder|$global:fixes|$(Merges)" '|8|7|1'
+
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
 $global:heads = 'a', 'b', 'b', 'b'
@@ -232,7 +233,7 @@ Check 'fable that fails goes to opus at once' "$($global:cmds.Count)|$($global:c
 function codex { }; function agy { }; function claude { }
 function Invoke-Agent($CommandLine, $Prompt, $Log) {
     Set-Content $Log "user`n$good"   # codex echoes the prompt; agy and claude may quote it
-    if ($CommandLine -match '^codex exec -o "([^"]+)"' -and $global:answer) { Set-Content $Matches[1] $global:answer }
+    if ($CommandLine -match '^codex exec.* -o "([^"]+)"' -and $global:answer) { Set-Content $Matches[1] $global:answer }
     if ($CommandLine -match '^agy ') { $global:runs++ }
     if ($CommandLine -match '^agy ' -and $global:agy) { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }
     $global:exit
@@ -256,7 +257,7 @@ Check 'agy that ends without its own answer: an echoed acceptance does not count
 $global:agy = $good; $global:status = 'ERROR'
 Check 'agy: a result that is not a success is no answer' (Ask).verdict ''
 $global:status = 'SUCCESS'
-Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy'
+Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy gemini-4-hydrogen-medium'
 $global:agy = "caf$([char]0xE9) `"x`"`nVERDICT: major"
 $r = Ask
 Check 'agy: the answer is its decoded response, not its log' "$($r.verdict)|$([IO.File]::ReadAllText("$($r.log).answer") -ceq $global:agy)" 'major|True'
@@ -265,15 +266,28 @@ Check 'a finished answer without a verdict is a failure, not a usage limit' (Loo
 $global:agy = "the rate limit handling drops requests`nVERDICT: major"; $global:runs = 0
 Check 'agy: a finished rejection naming a limit is not asked again' "$((Ask).verdict)|$global:runs" 'major|1'
 $global:agy = 'quota reached'; $global:status = 'ERROR'; $global:runs = 0; $null = Ask
-Check 'agy: Gemini out of quota in a code review tries Claude once' $global:runs 2
+Check 'agy: on the ladder, Gemini out of quota does not swap to agy''s Claude models' $global:runs 1
 $global:status = 'SUCCESS'
 $global:agy = "BRIEF-START`nfacts`nBRIEF-END"
 Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'
 
-# --- the final reviewer: opus at xhigh effort, alone ---
+# --- the review ladder ---
+$global:exit = 0; $global:status = 'SUCCESS'; $global:answer = $good; $global:agy = "it breaks`nVERDICT: major"; $global:cmds = @()
+function Invoke-Agent($CommandLine, $Prompt, $Log) { $global:cmds += $CommandLine; Set-Content $Log 'x'; if ($CommandLine -match '^codex exec.* -o "([^"]+)"') { Set-Content $Matches[1] $global:answer }
+    if ($CommandLine -match '^agy ') { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }; $global:exit }
+function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$model $Effort|"; Set-Content $log $global:says['claude']; 0 }
+$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 4
+Check 'ladder: both review with the round''s models' "$($global:cmds[0] -match '-m gpt-6.1-terra -c model_reasoning_effort=high ')|$($global:cmds[1] -match '--model gemini-4-neon-low ')|$global:effort" 'True|True|'
+Check 'ladder: the stricter verdict wins, with the findings of who did not accept' "$($r.verdict)|$($r.reviewer)|$($r.findings -match '^agy gemini-4-neon-low:\s+it breaks')|$($r.findings -match 'codex')" 'major|codex gpt-6.1-terra high and agy gemini-4-neon-low|True|False'
+$global:exit = 1; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 2
+Check 'ladder: neither answers, so claude reviews with the round''s model' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude sonnet medium|sonnet medium|'
+$global:exit = 0; $global:effort = ''; $global:cmds = @(); $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 7
+Check 'ladder: after round 6 only agy''s Claude reviews' "$($r.reviewer)|$global:effort|$($global:cmds.Count)|$($global:cmds[0] -match '--model claude-opus-5-5-high ')" 'agy claude-opus-5-5-high||1|True'
+$global:exit = 1; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 9
+Check 'ladder: agy''s Claude out too, so claude reviews, fable first' "$($r.reviewer)|$global:effort" 'claude fable medium|fable medium|'
+
+# --- the final judge of the evidence: opus at xhigh effort, alone ---
 function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$Effort|"; Set-Content $log $global:says['claude']; 0 }
-$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $r = Get-Verdict 'p' "$tmp\vfinal" 'X', 'Y' -Final
-Check 'final code review: only opus, at xhigh effort' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude-xhigh|xhigh|'
 $global:effort = ''; $global:says = @{ claude = "item 2 never leaves the ground`nVERDICT: unverified" }
 $v = Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\vfinal2" -Final -installed @('claude')
 Check 'final evidence review: what opus cannot verify goes to the fixer, no park' "$(Outcome $v)|$($v.findings -match 'never leaves the ground')|$global:effort" 'reject|True|xhigh|'
