@@ -259,6 +259,13 @@ foreach ($a in $agents) {
     Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:')) 0
 }
 
+# toolkit: agents that run or validate asset, image and audio work read API.md and report PASS/WAIT/FAIL, only for a repo that pins Tools/*.ref
+foreach ($n in 'implementer', 'runtime-tester', 'functional-tester') {
+    $pinned = @(Get-Content (Join-Path $root "agents\$n.md") | Where-Object { $_ -match 'Tools/\*\.ref' })
+    Check "toolkit: $n uses the CLIs' API.md and PASS/WAIT/FAIL lines, only if Tools/*.ref is pinned" ($pinned.Count -eq 1 -and $pinned[0] -match '^(- )?If the repo pins' -and $pinned[0] -match 'API.md`, not its source' -and $pinned[0] -match '`PASS`, `WAIT` or `FAIL`') $true
+}
+Check 'toolkit: the runner prompt carries the same implementer line' (@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
+
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
