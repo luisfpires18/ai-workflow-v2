@@ -1,4 +1,4 @@
-# One worktree and one lock per issue (<repo>-issue-<N>) and per milestone close-out. Dot-sourced by run.ps1 (uses $source, $default, $logDir, $Repo, Leave-Branch from gates.ps1).
+# One worktree and one lock per issue (<repo>-issue-<N>) and per milestone close-out. Dot-sourced by run.ps1 and claim.ps1 (uses $source, $default, $logDir, $Repo, Leave-Branch from gates.ps1).
 # Leftovers of an interrupted session are never deleted: on an issue branch they are committed to it, elsewhere stashed ($Stash).
 function Save-Leftover([switch]$Stash) {
     if (-not (git status --porcelain)) { return }
@@ -15,8 +15,8 @@ function Lock-Work([string]$key) {
 }
 function Unlock-Work($l) { if ($l) { $l.SetLength(0); $l.Dispose() } }
 # A dead session's agent may still run in the folder: kill it, and the git lock it may have left.
-function Stop-Orphan {
-    $git = git -C $Repo rev-parse --absolute-git-dir; $f = Join-Path $git 'runner-agent.pid'
+function Stop-Orphan([string]$name = 'runner-agent.pid') {
+    $git = git -C $Repo rev-parse --absolute-git-dir; $f = Join-Path $git $name
     if (-not (Test-Path $f)) { return }
     $p = Get-Process -Id ([int]"$(Get-Content $f)") -ErrorAction SilentlyContinue
     if ($p -and $p.StartTime -le (Get-Item $f).LastWriteTime) {   # a later start time is another program that got the PID

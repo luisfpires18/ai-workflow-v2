@@ -14,8 +14,7 @@ function Test-MilestoneDone([int]$number) {
     $states = @(gh issue list --state all --milestone $number --limit 1000 --json state -q '.[].state')
     ($states -contains 'CLOSED') -and ($states -notcontains 'OPEN')
 }
-# Checks gate: run the project's .ai/checks.sh on the PR branch. Returns '' on pass (or when the
-# project has no such file), else the failure text. A PR that edits the gate itself fails it,
+# Checks gate: run the project's .ai/checks.sh on the PR branch. Returns '' on pass (or when the project has no such file), else the failure text. A PR that edits the gate itself fails it,
 # because otherwise an agent could make its own checks pass by weakening them.
 function Invoke-Checks([int]$issue, [string]$log) {
     git fetch origin --quiet
@@ -70,8 +69,7 @@ function Invoke-CheckGate([int]$issue, [int]$pr, [string]$base, [int]$round) {
     Say "CI DONE: $(if ($fail) { 'FAILED' } else { 'PASSED' })"
     @{ fail = $fail }
 }
-# Step off whatever branch a session left behind, onto the latest default branch. Detached, because
-# a branch can be checked out in only one worktree and the owner's folder may hold the default branch.
+# Step off whatever branch a session left behind, onto the latest default branch. Detached, because a branch can be checked out in only one worktree and the owner's folder may hold the default branch.
 function Leave-Branch {
     git checkout -q --detach "origin/$default"
     if ($LASTEXITCODE -ne 0) { throw "Cannot check out origin/$default in $Repo" }
@@ -84,8 +82,7 @@ function Get-HeadProblem([int]$issue, [string]$head) {
     if (git status --porcelain) { return "The tree of issue-$issue has uncommitted or untracked files, so the checks would not judge $head." }
     ''
 }
-# The gate a session calls before a merge, with no owner handoff. Returns @{ word; text }, word:
-# passed | merged | failed | timeout | evidence. With -Merge: the evidence must be the one reviewed ($digest) and $verdict the visual-tester's reply.
+# The gate a session calls before a merge, with no owner handoff. Returns @{ word; text }, word: passed | merged | failed | timeout | evidence. With -Merge: the evidence must be the one reviewed ($digest) and $verdict the visual-tester's reply.
 function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict, [string]$digest, [switch]$Merge) {
     $head = gh pr view $pr --json headRefOid -q .headRefOid; $bad = $LASTEXITCODE
     $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE

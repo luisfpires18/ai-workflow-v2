@@ -1,15 +1,12 @@
 # Helpers for run.ps1. Works on Windows PowerShell 5.1.
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 function Save-Body([string]$text) { $file = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($file, $text); $file }   # for gh --body-file: quotes in findings break a command-line argument
-# Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
-# Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
+function Get-GitDir($d) { $g = Join-Path $d '.git'; if (Test-Path $g -PathType Leaf) { $g = [IO.Path]::Combine($d, ((Get-Content $g -First 1) -replace '^gitdir: ')) }; $g }   # a worktree: .git is a file naming the real folder
+# Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log. Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
 # $Doing announces the step, "SONNET IS PLANNING...": Claude by its model, codex and agy by name, anything else as RUNNER.
 function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir, [string]$Doing = '') {
-    if ($Doing) {
-        $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }
-        Say "$($who.ToUpper()) IS $Doing..."
-    }
-    $git = Join-Path $WorkDir '.git'; if (Test-Path $git -PathType Leaf) { $git = [IO.Path]::Combine($WorkDir, ((Get-Content $git -First 1) -replace '^gitdir: ')) }   # a worktree: .git is a file naming the real folder
+    if ($Doing) { $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }; Say "$($who.ToUpper()) IS $Doing..." }
+    $git = Get-GitDir $WorkDir
     $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }; $pidFile = Join-Path $git 'runner-agent.pid'   # tools append progress lines while it exists; a session that already has the file keeps it
     $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
@@ -62,14 +59,11 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }
-# One fresh Claude session. Waits and retries while a usage limit or API error stops it.
-# $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
-# Returns the exit code (-1 = timed out).
+# One fresh Claude session. Waits and retries while a usage limit or API error stops it. $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'. Returns the exit code (-1 = timed out).
 function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir, [string]$Effort) {
     # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
-    # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
-    # its .mcp.json, and the account's connectors minus the project's deniedMcpServers. No user settings.
+    # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins, its .mcp.json, and the account's connectors minus the project's deniedMcpServers. No user settings.
     # Not --strict-mcp-config here: it also removes connectors (LorEvolve and the like).
     if ($ProjectTools -and (Test-Path (Join-Path $Repo '.claude\settings.json'))) {
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'

@@ -1,9 +1,6 @@
-# Prints the number of the next issue to work on, or nothing if none is ready.
-# Order: open milestones by due date (no due date last), then by number; issues without a milestone last.
-# Within a milestone: lowest issue number first.
-# Skipped: issues listed in -Exclude, and issues whose body says "Depends on #N" (also "Blocked by #N")
-# while #N is still open. Labels are never read.
-# -Milestone (title or number) limits the pick to that milestone.
+# Prints the number of the next issue to work on, or nothing if none is ready. Labels are never read.
+# Order: open milestones by due date (no due date last), then by number; issues without a milestone last; lowest issue number first within one.
+# Skipped: issues in -Exclude, and issues whose body says "Depends on #N" (or "Blocked by #N") while #N is open. -Milestone (title or number) limits the pick.
 param([string]$Repo = (Get-Location).Path, [string]$Milestone = '', [int[]]$Exclude = @())
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
