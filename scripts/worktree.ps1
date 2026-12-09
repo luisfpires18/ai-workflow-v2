@@ -30,7 +30,7 @@ function Stop-Orphan {
 function Enter-Worktree([string]$key) {
     $script:Repo = "$source-$key"; git -C $source worktree prune
     if (-not (Test-Path $Repo)) { git -C $source worktree add -q --detach $Repo "origin/$default"; if ($LASTEXITCODE -ne 0) { throw "Cannot create the worktree at $Repo" } }
-    Stop-Orphan; Push-Location $Repo
+    Stop-Orphan; Push-Location $Repo; $script:Repo = (Get-Location).Path
     try { Sync-Default } catch { return "$_ The folder is kept." }
     if ($key -like 'issue-*') {
         $co = if (git rev-parse -q --verify "refs/heads/$key") { "git checkout -q $key && (git merge -q --ff-only origin/$key || git merge -q --ff-only origin/$default)" }

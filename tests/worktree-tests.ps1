@@ -1,6 +1,6 @@
 # Worktrees, locks and resume against a throwaway local repo: no GitHub, no agents. Dot-sourced by run-tests.ps1 (uses Check, $scripts).
 . (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1'); . (Join-Path $scripts 'evidence.ps1'); . (Join-Path $scripts 'worktree.ps1')
-$wt = Join-Path $env:TEMP "wf-wt-$PID"; $logDir = "$wt\logs"; $source = "$wt\w$PID"; $default = 'master'; $Repo = ''
+$wt = Join-Path $env:TEMP "wf-wt-$PID"; New-Item -ItemType Directory -Force $wt | Out-Null; Push-Location $wt; $wt = (Get-Location).Path; Pop-Location; $logDir = "$wt\logs"; $source = "$wt\w$PID"; $default = 'master'; $Repo = ''
 New-Item -ItemType Directory -Force $logDir | Out-Null
 cmd /c "git init -q --bare -b master `"$wt\origin.git`" 2>nul & git clone -q `"$wt\origin.git`" `"$source`" 2>nul"
 cmd /c "cd /d `"$source`" & git config user.name t & git config user.email t@t & git commit -q --allow-empty -m base 2>nul & git push -q -u origin master 2>nul"
