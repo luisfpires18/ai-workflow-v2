@@ -16,18 +16,23 @@ function Next([string]$m = '') { & (Join-Path $scripts 'next-issue.ps1') -Repo $
 
 $global:issuesJson = '[
  {"number":1,"body":"","labels":[],"milestone":{"number":1,"title":"Later"}},
- {"number":2,"body":"","labels":[{"name":"needs-human"}],"milestone":{"number":2,"title":"Sooner"}},
+ {"number":2,"body":"","labels":[{"name":"needs-human"},{"name":"wip"}],"milestone":{"number":2,"title":"Sooner"}},
  {"number":3,"body":"Depends on #2","labels":[],"milestone":{"number":2,"title":"Sooner"}},
  {"number":4,"body":"depends on #99","labels":[],"milestone":{"number":2,"title":"Sooner"}},
  {"number":5,"body":"","labels":[],"milestone":null}
 ]'
-Check 'earliest milestone first, skips parked and dependants of open issues' (Next) 4
+Check 'earliest milestone first, skips dependants of open issues, ignores labels' (Next) 2
 Check 'milestone filter by title' (Next 'Later') 1
 Check 'milestone filter by number' (Next '1') 1
 Check 'milestone filter by leading code' (Next 'Lat') ''
-Check 'milestone filter by title prefix word' (Next 'Sooner') 4
-$global:issuesJson = '[{"number":7,"body":"","labels":[{"name":"blocked"}],"milestone":null}]'
-Check 'nothing ready' (Next) ''
+Check 'milestone filter by title prefix word' (Next 'Sooner') 2
+$global:issuesJson = '[{"number":7,"body":"","labels":[{"name":"blocked"},{"name":"epic"}],"milestone":null}]'
+Check 'labels never block' (Next) 7
+Check 'an excluded issue is not picked again' (& (Join-Path $scripts 'next-issue.ps1') -Repo $PSScriptRoot -Exclude 7) ''
+$global:issuesJson = '[{"number":7,"body":"Blocked by #8","labels":[],"milestone":null},{"number":8,"body":"","labels":[],"milestone":null}]'
+Check 'Blocked by #N waits for #N' (Next) 8
+$global:issuesJson = '[{"number":7,"body":"Depends on #99","labels":[],"milestone":null}]'
+Check 'Depends on a closed issue is ready' (Next) 7
 $global:issuesJson = '[]'
 Check 'no issues' (Next) ''
 # issue-form field with several dependencies: the second one is still open
@@ -48,9 +53,9 @@ Check 'task list order beats issue number' (Next) 9
 $global:issuesJson = '[
  {"number":7,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
  {"number":8,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}},
- {"number":9,"body":"","labels":[{"name":"needs-human"}],"milestone":{"number":2,"title":"Sooner"}}
+ {"number":9,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}}
 ]'
-Check 'task waits for its listed dependency' (Next) 7
+Check 'task waits for its listed dependency' (& (Join-Path $scripts 'next-issue.ps1') -Repo $PSScriptRoot -Exclude 9) 7
 Remove-Item function:gh
 
 # --- gates.ps1 ---
@@ -181,17 +186,20 @@ Check 'the plan prompt asks for evidence' ([bool]((Get-Content -Raw (Join-Path $
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
 $p = Get-Prompt 'plan' @{ FINDINGS = 'F-MARK'; BRIEF = 'B-MARK' }
 Check 'runner prompts: rules, then RESULT, then findings and brief' (@('Do not merge', 'RESULT: done', 'F-MARK', 'B-MARK' | ForEach-Object { $p.IndexOf($_) }) -join ',' -match '^(\d+),(\d+),(\d+),(\d+)$' -and [int]$Matches[1] -lt [int]$Matches[2] -and [int]$Matches[2] -lt [int]$Matches[3] -and [int]$Matches[3] -lt [int]$Matches[4]) $true
-Check 'runner prompts: rule 5 still sends a question to the issue' ($p.Contains('comment the exact question on the issue, add the label `needs-human`, and stop.')) $true
+Check 'runner prompts: rule 5 still sends a question to the issue' ($p.Contains('comment the exact question on the issue and stop.')) $true
 
 # --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
 . (Join-Path $scripts 'review.ps1')
 $global:verdicts = 'major', 'minor'; $global:calls = @()
-function gh { $global:calls += "$args" + $(if ($args -contains '--body-file') { ' ' + [IO.File]::ReadAllText($args[-1]) }); if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}],"labels":[]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
+function gh { $global:calls += "$args" + $(if ($args -contains '--body-file') { ' ' + [IO.File]::ReadAllText($args[-1]) }); if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
 function Get-Brief { 'b' }; function Get-Prompt { 'p' }; function Invoke-Claude { }; function Say { }; function Get-LogTail { 'F' }
 function Get-Verdict { $v, $global:verdicts = $global:verdicts; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
 Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1 'text' 'base') ''
 Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
 Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
+$pb = Join-Path $env:TEMP "wf-plan-$PID"; Set-Content "$pb-plan1.log" "question`nRESULT: needs-human"
+Check 'plan phase: a planner that asks a human parks the issue' ([bool](Invoke-PlanPhase 1 'text' $pb)) $true
+Remove-Item "$pb-plan1.log"
 function gh { $global:calls += "$args" }; $global:calls = @()
 Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
 

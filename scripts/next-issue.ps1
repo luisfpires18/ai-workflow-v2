@@ -1,15 +1,14 @@
 # Prints the number of the next issue to work on, or nothing if none is ready.
 # Order: open milestones by due date (no due date last), then by number; issues without a milestone last.
 # Within a milestone: lowest issue number first.
-# Skipped: issues labelled blocked / needs-human / wip / epic, and issues whose body says
-# "Depends on #N" (also "Blocked by #N") while #N is still open.
+# Skipped: issues listed in -Exclude, and issues whose body says "Depends on #N" (also "Blocked by #N")
+# while #N is still open. Labels are never read.
 # -Milestone (title or number) limits the pick to that milestone.
-param([string]$Repo = (Get-Location).Path, [string]$Milestone = '')
+param([string]$Repo = (Get-Location).Path, [string]$Milestone = '', [int[]]$Exclude = @())
 $ErrorActionPreference = 'Stop'
 Push-Location $Repo
 try {
-    $skip = @('blocked', 'needs-human', 'wip', 'epic')
-    $issues = gh issue list --state open --limit 500 --json number,body,labels,milestone | ConvertFrom-Json
+    $issues = gh issue list --state open --limit 500 --json number,body,milestone | ConvertFrom-Json
     if (-not $issues) { return }
     $open = @{}; foreach ($i in $issues) { $open[[int]$i.number] = $true }
     $milestones = gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" | ConvertFrom-Json
@@ -32,8 +31,7 @@ try {
     $candidates = $issues | Where-Object {
         foreach ($dep in $taskDeps[[int]$_.number]) { if ($open[$dep]) { return $false } }
         if ($Milestone -and -not ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match $msPattern))) { return $false }
-        $names = @($_.labels | ForEach-Object { $_.name })
-        if ($names | Where-Object { $skip -contains $_ }) { return $false }
+        if ($Exclude -contains [int]$_.number) { return $false }
         # "Depends on #12", or the issue form's "### Depends on" field holding "#12 #15".
         foreach ($m in [regex]::Matches([string]$_.body, '(?i)(?:depends on|blocked by)[:\s]*((?:#\d+[\s,]*)+)')) {
             foreach ($d in [regex]::Matches($m.Groups[1].Value, '#(\d+)')) { if ($open[[int]$d.Groups[1].Value]) { return $false } }

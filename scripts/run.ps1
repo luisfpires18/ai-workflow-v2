@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'review.ps1')
 . (Join-Path $PSScriptRoot 'gates.ps1')
 . (Join-Path $PSScriptRoot 'evidence.ps1')
-# What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
+# What each size does. The size comes from the issue's Size or Type field, else triage.
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
     small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $false; fix = 1 }
@@ -62,12 +62,10 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
     throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }
 function Get-Issue([int]$n) {
-    $i = gh issue view $n --json state,labels,title,body,milestone | ConvertFrom-Json
-    $i | Add-Member labelNames @($i.labels | ForEach-Object { $_.name }) -PassThru
+    gh issue view $n --json state,title,body,milestone | ConvertFrom-Json
 }
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0])"
-    gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
     gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
 }
 # Latest default branch, clean tree. Leftovers of an interrupted session are never deleted:
@@ -80,18 +78,8 @@ function Sync-Default {
     git fetch origin --quiet
     Leave-Branch
 }
-# Close an epic (a split large issue) once none of its children is open.
-function Close-FinishedEpics {
-    $open = gh issue list --state open --limit 500 --json number,body,labels | ConvertFrom-Json
-    foreach ($e in $open | Where-Object { @($_.labels | ForEach-Object { $_.name }) -contains 'epic' }) {
-        if (-not ($open | Where-Object { [string]$_.body -match "(?i)part of #$($e.number)\b" })) {
-            gh issue close $e.number --comment 'All child issues are closed.' | Out-Null
-            Say "EPIC #$($e.number) COMPLETE."
-        }
-    }
-}
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
-# then works them) or a report issue. The owner closes the milestone; the runner never does.
+# then works them) or a closed report issue. The owner closes the milestone; the runner never does.
 $closeouts = @{}
 function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
@@ -99,11 +87,12 @@ function Invoke-Closeouts {
         Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
         Where-Object { Test-MilestoneDone $_.number }
     foreach ($m in $done) {
-        if (gh issue list --state all --milestone $m.title --label milestone-report --json number -q '.[].number') { continue }
+        $report = "Milestone report: $($m.title)"
+        if (@(gh issue list --state all --milestone $m.title --limit 1000 --json title -q '.[].title') -contains $report) { continue }
         $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]
         if ($closeouts[$m.number] -gt $CloseoutRounds) {
-            gh issue create --milestone $m.title --label milestone-report --label needs-human --title "Milestone report: $($m.title)" `
-                --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look." | Out-Null
+            $n = gh issue create --milestone $m.title --title $report --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look."
+            gh issue close ($n -split '/')[-1] | Out-Null
             continue
         }
         Sync-Default
@@ -130,73 +119,54 @@ Add-EvidenceExclude $Repo
 Say "WORKING IN $Repo"
 Push-Location $Repo
 try {
-    foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
-                   @('risk:high', 'B60205'), @('milestone-report', '0E8A16'), @('evidence:visual', '1D76DB')) {
-        gh label create $l[0] --color $l[1] --force | Out-Null
-    }
-    # A crashed run leaves wip behind. One runner per repo, so any wip is stale.
-    gh issue list --state open --label wip --json number -q '.[].number' | ForEach-Object { gh issue edit $_ --remove-label wip | Out-Null }
+    $tried = @()   # parked or worked in this run: not picked again
     for ($n = 0; $n -lt $MaxIssues; $n++) {
-        Close-FinishedEpics
         if ($Only) {
             $issue = $Only
             if ((Get-Issue $issue).state -ne 'OPEN') { Say "#$issue IS NOT OPEN."; break }
-            gh issue edit $issue --remove-label needs-human | Out-Null   # asking for it by number is the owner's go-ahead
         } else {
             Invoke-Closeouts
-            $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone
+            $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone -Exclude $tried
             if (-not $issue) { Say 'NO READY ISSUES. DONE.'; break }
         }
+        $tried += $issue
         $info = Get-Issue $issue
         Say "STARTING #$issue$(if ($info.milestone) { ' OF ' + ($info.milestone.title -split ':')[0] }) - $($info.title)..."
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $issueText = "$($info.title)`n`n$($info.body)"
-        # Issue lint: no acceptance criteria, no work.
-        if (-not (Test-HasCriteria $info.body) -and -not ($info.labelNames -contains 'size:investigation')) {
-            Park $issue 'The issue has no acceptance criteria. Add them, then remove the `needs-human` label.' $base
-            continue
-        }
-        # Size: forced by -Size, else from the issue itself (label, then form field), else triage.
+        # Size: forced by -Size, else from the issue itself (form fields), else triage.
         $size = $ForceSize.ToLower()
-        if (-not $size) { $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:' }
         if (-not $size) {
             $size = (Get-BodyField $info.body 'Size').ToLower()
             if ((Get-BodyField $info.body 'Type') -match '(?i)investigation') { $size = 'investigation' }
         }
-        # Risk always comes from the issue; a forced size never lowers it.
-        if ((Get-BodyField $info.body 'Risk') -match '(?i)^high') { $info.labelNames += 'risk:high' }
-        $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown, and whether the criteria need visual evidence
-        if ($unsized -or ($tiers[$size].pr -and $info.labelNames -notcontains 'evidence:visual')) {
-            $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING'
-            if ((Get-Result "$base-triage.log" 'EVIDENCE') -eq 'visual') { gh issue edit $issue --add-label 'evidence:visual' | Out-Null; $info.labelNames += 'evidence:visual' }
+        # Issue lint: no acceptance criteria, no work.
+        if (-not (Test-HasCriteria $info.body) -and $size -ne 'investigation') {
+            Park $issue 'The issue has no acceptance criteria. Add them and run it again.' $base
+            continue
         }
+        $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown, and whether the criteria need visual evidence
+        if ($unsized -or $tiers[$size].pr) { $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING' }
         if ($unsized) {
             $size = Get-Result "$base-triage.log" 'SIZE'
             if (-not $tiers.ContainsKey("$size")) { $size = 'standard' }
-            gh label create "size:$size" --color C5DEF5 --force | Out-Null
-            gh issue edit $issue --add-label "size:$size" | Out-Null
-            if ((Get-Result "$base-triage.log" 'RISK') -eq 'high') { gh issue edit $issue --add-label 'risk:high' | Out-Null; $info.labelNames += 'risk:high' }
         }
         $tier = $tiers[$size]
         $model = $tier.model
-        $label = $info.labelNames | Where-Object { $_ -like 'model:*' } | Select-Object -First 1
-        if ($label) { $model = $label.Substring(6) }
         Say "SIZE: $($size.ToUpper())"
         Sync-Default
-        gh issue edit $issue --add-label wip | Out-Null
         $reason = ''                                             # non-empty = the runner parks the issue
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
-        if (-not $reason -and -not ((Get-Issue $issue).labelNames -contains 'needs-human')) {
+        if (-not $reason) {
             foreach ($try in 1, 2) { if ((Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools) -ne -1) { break } }   # timed out: a fresh session continues the branch, once
+            if ((Get-Result "$base-$($tier.prompt).log" 'RESULT') -eq 'needs-human') { $reason = 'The session needs a human decision; its question is on the issue.' }
         }
-        $info2 = Get-Issue $issue
         $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
-        $stop = $info2.labelNames -contains 'needs-human'        # an agent parked it itself
-        if (-not $reason -and -not $stop -and -not $pr -and $info2.state -eq 'OPEN' -and -not ($info2.labelNames -contains 'epic')) {
+        if (-not $reason -and -not $pr -and (Get-Issue $issue).state -eq 'OPEN') {
             $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
         }
-        if (-not $reason -and -not $stop -and $pr) { $reason = Invoke-PrLoop $issue $pr $info $tier $model $issueText $base }
-        if ($reason) { Park $issue $reason $base } else { gh issue edit $issue --remove-label wip | Out-Null }
+        if (-not $reason -and $pr) { $reason = Invoke-PrLoop $issue $pr $tier $model $issueText $base }
+        if ($reason) { Park $issue $reason $base }
     }
 } finally {
     # Remove the worktree. Uncommitted work of an interrupted session is first committed to its issue

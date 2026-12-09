@@ -41,8 +41,8 @@ function Set-CheckResults($items, [string]$log, [string]$head) {
     foreach ($c in $checks) { $c.passed = Test-CheckPassed $c.ref.Substring(6).Trim() $ran }
 }
 # The visual gate. Returns @{ park; findings; by }, all empty when the PR needs no evidence. Posts what happened on the PR.
-function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$issueText, [string]$base, [int]$round, [switch]$Final) {
-    if (-not (Test-VisualRequired $labels "$base-triage.log" (gh pr view $pr --json body | ConvertFrom-Json).body)) { return @{} }
+function Invoke-VisualGate([int]$issue, [int]$pr, [string]$issueText, [string]$base, [int]$round, [switch]$Final) {
+    if (-not (Test-VisualRequired "$base-triage.log" (gh pr view $pr --json body | ConvertFrom-Json).body)) { return @{} }
     $e = Get-Evidence $issue $pr "$base-evidence$round"
     $v = @{ results = @(); park = $e.park; findings = $e.reject }
     if (-not $e.park -and -not $e.reject) {
@@ -84,17 +84,17 @@ function Get-HeadProblem([int]$issue, [string]$head) {
     if (git status --porcelain) { return "The tree of issue-$issue has uncommitted or untracked files, so the checks would not judge $head." }
     ''
 }
-# The gate a session calls before a merge, with no owner handoff and no needs-human stop; risk is not read. Returns @{ word; text }, word:
+# The gate a session calls before a merge, with no owner handoff. Returns @{ word; text }, word:
 # passed | merged | failed | timeout | evidence. With -Merge: the evidence must be the one reviewed ($digest) and $verdict the visual-tester's reply.
 function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict, [string]$digest, [switch]$Merge) {
     $head = gh pr view $pr --json headRefOid -q .headRefOid; $bad = $LASTEXITCODE
-    $labels = @(gh issue view $issue --json labels -q '.labels[].name'); $bad += $LASTEXITCODE; $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE
+    $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE
     $out = @("HEAD: $head"); $end = { param($word, $text) @{ word = $word; text = (@($out) + $text) -join "`n" } }
     if ($bad -or -not $head) { return & $end 'failed' 'GitHub did not answer for the PR or the issue.' }
     if ($p = Get-HeadProblem $issue $head) { return & $end 'failed' $p }
     $g = Invoke-CheckGate $issue $pr $base 1
     if ($g.fail) { return & $end $(if ($g.timeout) { 'timeout' } else { 'failed' }) $g.fail }
-    if (Test-VisualRequired $labels "$base-triage.log" $body) {
+    if (Test-VisualRequired "$base-triage.log" $body) {
         $e = Get-Evidence $issue $pr "$base-evidence"
         if ($e.park -or $e.reject) { return & $end 'evidence' "$($e.park)$($e.reject)" }
         if ($e.head -ne $head) { return & $end 'failed' "The PR moved to $($e.head); run the gate again." }
@@ -116,7 +116,7 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict
     if ($LASTEXITCODE -eq 0) { & $end 'merged' '' } else { & $end 'failed' 'GitHub refused the merge (conflict or branch protection).' }
 }
 # Works an open PR until it is merged or parked. Returns '' or the reason to park.
-function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [string]$issueText, [string]$base) {
+function Invoke-PrLoop([int]$issue, [int]$pr, $tier, [string]$model, [string]$issueText, [string]$base) {
     # Each review is the next round of the ladder (Get-Verdict). Major: a sub-issue, a fix, the next round, until accepted. Minor: one fix, no new review.
     # A visual rejection: a fix, a new review; after 3, or with no verdict, opus at xhigh effort alone judges the evidence ($final) until it accepts. Failing checks or CI park after $tier.fix fixes.
     $reason = ''; $rejects = 0; $final = $false
@@ -141,7 +141,7 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             }
         }
         if (-not $findings) {   # last, so it judges the head that would be merged
-            $v = Invoke-VisualGate $issue $pr $info.labelNames $issueText $base $round -Final:$final
+            $v = Invoke-VisualGate $issue $pr $issueText $base $round -Final:$final
             if ($v.park -and $final) { $reason = $v.park; break }
             if ($v.park -or ($v.findings -and ++$rejects -gt 3 -and -not $final)) { Say 'NO ACCEPTED EVIDENCE YET. OPUS XHIGH GIVES THE FINAL VERDICT.'; $final = $true; continue }
             if ($v.findings) {

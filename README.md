@@ -9,11 +9,11 @@ There is no master session. `scripts/run.ps1` starts a fresh, lean agent process
 ```
 run.ps1, per issue (order: milestone due date, then the milestone's "## Tasks" list or issue number; dependencies respected):
   lint            no acceptance criteria: parked before any work
-  triage          haiku picks size and risk when unknown, and whether the criteria need visual evidence
+  triage          haiku picks the size when unknown, and whether the criteria need visual evidence
   investigation   findings as an issue comment, follow-up issues, close. No PR.
   small           implement -> checks -> CI -> visual review (if needed) -> merge
   standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix -> visual review (if needed) -> merge
-  large           split into child issues ("Part of #N"); the parent becomes an epic and closes with its children
+  large           split into child issues ("Part of #N"); the parent gets a comment listing them and is closed
 then, per milestone with no open issue left:
   close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
 ```
@@ -24,8 +24,7 @@ then, per milestone with no open issue left:
 - **Review** is a separate read-only session: first available of `codex`, `agy`, `claude`.
 - **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after that goes on with its findings posted. A PR still major after that parks: it never merges with a major finding.
 - **Visual review**: see below.
-- **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
-- **High risk** (`risk:high`): merges like any PR; risk is informational.
+- **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with a comment and the run does not pick it again. The loop goes on; only issues that depend on it wait.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
 - **Small change without an issue**: ask Claude in a normal session. The runner is for issues.
 
@@ -37,15 +36,15 @@ Enforced by the script, not by prose:
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
 - The runner never closes a milestone.
-- `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on failing checks or CI, or stale evidence, and never adds `needs-human`. Last line `GATE: passed|merged|failed|timeout|evidence`.
+- `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on failing checks or CI, or stale evidence. Last line `GATE: passed|merged|failed|timeout|evidence`.
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
-Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Visual evidence
 
-For criteria about something to see or hear (UI, gameplay, animation, movement, assets, audio). Required when the issue has the label `evidence:visual`, when triage does not answer `EVIDENCE: none` (no answer counts as required), or when the PR lists evidence. Nothing in the issue or PR switches it off.
+For criteria about something to see or hear (UI, gameplay, animation, movement, assets, audio). Required when triage does not answer `EVIDENCE: none` (no answer counts as required), or when the PR lists evidence. Nothing in the issue or PR switches it off.
 
 The implementer lists it in the PR body:
 
@@ -81,7 +80,7 @@ Title says what. Body says why and lists acceptance criteria. Shared context goe
 
 Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder.
 
-Optional labels: `size:investigation|small|standard|large`, `risk:high`, `model:<id>`, `blocked`, `evidence:visual`. The issue form's Size, Type and Risk fields count the same.
+The issue form's Size and Type fields give the size; without them triage does. Labels are informational: no script reads one.
 
 Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.
 
