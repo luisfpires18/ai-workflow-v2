@@ -217,6 +217,8 @@ Invoke-Reader agy 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png'
 Check 'codex: read-only, images attached, run from the evidence folder' ($global:cmds[0] -like "$tmp\ev> codex exec -o `"$tmp\cmd.log.answer`" -C `"$Repo`" --sandbox read-only -i 1.png -i 2.png -") $true
 $added = $global:cmds[1].EndsWith('--add-dir "' + "$tmp\ev" + '"')
 Check 'agy: sees the evidence folder, and never swaps Gemini for Claude' "$($global:cmds.Count)|$added" '2|True'
+Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png' -Model 'gpt-6.2-sol low'
+Check 'codex: an image review runs on the ladder rung given' ($global:cmds[2] -like '*codex exec -m gpt-6.2-sol -c model_reasoning_effort=low -o *') $true
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
 Invoke-Expression $ast.Find({ $args[0].Name -eq 'Invoke-Claude' }, $true).Extent.Text
 $MaxRetries = 0; $global:cmds = @(); $quota = 'fine'

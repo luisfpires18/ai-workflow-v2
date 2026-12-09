@@ -8,7 +8,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
         $m, $e = $Model -split ' '; $with = if ($Model) { " -m $m -c model_reasoning_effort=$e" }
         $cmd = "codex exec$with -o `"$log.answer`" --sandbox read-only -"; $dir = $Repo
         # Images by relative name, run from the evidence folder: the line stays within cmd's limit.
-        if ($EvidenceDir) { $cmd = "codex exec -o `"$log.answer`" -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
+        if ($EvidenceDir) { $cmd = "codex exec$with -o `"$log.answer`" -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
         if (Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing) { Remove-Item "$log.answer" -ErrorAction SilentlyContinue }; return   # failed: no answer
     }
     # agy ignores stdin: the prompt is a file for the run only, not under .git (in a worktree that is a file).
