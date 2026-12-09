@@ -7,8 +7,8 @@ function Get-Manifest([string]$body) {
     })
     @{ head = [regex]::Match($section, '(?m)^Head: *`?([0-9a-f]{7,40})').Groups[1].Value; items = $items }
 }
-function Test-VisualRequired([string[]]$labels, [string]$triageLog, [string]$body) {   # fails closed: only triage can say "none"
-    $labels -contains 'evidence:visual' -or (Get-Result $triageLog 'EVIDENCE') -ne 'none' -or (Get-Manifest $body).items.Count -gt 0
+function Test-VisualRequired([string]$triageLog, [string]$body) {   # fails closed: only triage can say "none"
+    (Get-Result $triageLog 'EVIDENCE') -ne 'none' -or (Get-Manifest $body).items.Count -gt 0
 }
 # Seconds to sample from a clip of $d seconds, from $windows like "0.4-0.9, 2.0-2.5". Throws why it cannot.
 function Get-FrameTimes([double]$d, [string]$windows) {

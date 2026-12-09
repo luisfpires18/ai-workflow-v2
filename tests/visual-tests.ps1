@@ -6,7 +6,7 @@ $base = Join-Path $env:TEMP "wf-loop-$PID"
 function gh {
     $global:calls += "$args"; $global:LASTEXITCODE = 0
     if ($global:ghFail -and "$args" -match $global:ghFail) { $global:LASTEXITCODE = 1; return }
-    if ("$args" -match 'headRefOid') { $h, $global:heads = $global:heads; if ($h) { $h } else { 'abc' } } elseif ("$args" -match '^issue view') { $global:labels }
+    if ("$args" -match 'headRefOid') { $h, $global:heads = $global:heads; if ($h) { $h } else { 'abc' } }
     elseif ("$args" -match '^pr merge') { $global:LASTEXITCODE = [int]$global:mergeCode } elseif ("$args" -match '^run list') { '99' } elseif ("$args" -match '^run view') { "t`tRun`t2026-01-01T00:00:00Z ok speed" }
 }
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
@@ -15,7 +15,6 @@ function Invoke-Agent { $c, $global:codes = $global:codes; [int]$c }
 function Get-HeadProblem { $d, $global:dirty = $global:dirty; $d }
 function Get-Review { $global:ladder = "$args" -replace '.*-Round (\d+).*', '$1'; $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l'; findings = $(if ($v -ne 'accept') { 'F' }) } }
 function Invoke-Claude { $global:fixes++ }
-function Get-Issue { @{ labelNames = $global:parked } }
 function New-SubIssue { $global:calls += 'sub-issue'; 7 }
 function Get-LogTail { if ($global:ci) { $global:ci } else { 'F' } }
 function Get-Prompt { 'p' }
@@ -31,12 +30,12 @@ function Get-VisualReview($items) {
     @{ park = $(if ($global:state -eq 'p') { 'unverified' }); findings = $(if ($global:state -eq 'r') { 'codex rejects: clipped' })
        results = @(@{ name = 'codex'; model = 'gpt-x'; verdict = 'accept'; seen = 'SEEN 1: 1.png fine' }, @{ name = 'agy'; model = 'gemini'; verdict = 'unavailable'; why = 'out of usage' }) }
 }
-function Loop([string[]]$verdicts = 'accept', [string[]]$labels = @(), [string]$failing = '', [string[]]$visual = @()) {
+function Loop([string[]]$verdicts = 'accept', [string]$failing = '', [string[]]$visual = @()) {
     $global:calls = @(); $global:fixes = 0; $global:verdicts = $verdicts; $global:checks = $failing
     $global:visual = $visual; $global:collected = 0; $global:reviews = 0; $global:codes = @(); $global:dirty = @(); $global:ci = ''; $global:sha = ''; $global:ghFail = ''; $global:mergeCode = 0
-    if ($visual) { $labels += 'evidence:visual'; Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
+    if ($visual) { Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
     else { Set-Content "$base-triage.log" 'EVIDENCE: none' }
-    Invoke-PrLoop 1 5 @{ labelNames = $labels } @{ review = $true; fix = 2 } 'sonnet' 'text' $base
+    Invoke-PrLoop 1 5 @{ review = $true; fix = 2 } 'sonnet' 'text' $base
 }
 function Merges { @($global:calls -match '^pr merge').Count }
 
@@ -51,10 +50,6 @@ Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
 $global:heads = 'a', 'b', 'b', 'b'
 Check 'loop: a push after the review is checked again, then merged by its sha' "$(Loop 'accept', 'accept', 'never')|$global:fixes|$(@($global:calls -match '^pr merge .*--match-head-commit b$').Count)|$($global:verdicts)" '|0|1|never'
-Check 'loop: high risk merges once, no needs-human' "$(Loop -labels 'risk:high')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|1|0'
-$global:parked = 'needs-human'
-Check 'loop: a needs-human label after a fix does not stop the merge' "$(Loop 'major', 'accept')|$(Merges)" '|1'
-$global:parked = @()
 
 # --- the visual gate in the loop ---
 $null = Loop
@@ -70,16 +65,14 @@ Check 'gate: unverified goes to the final reviewer without a fix' "$(Loop -visua
 Check 'gate: evidence still missing for the final reviewer parks' "$(Loop -visual 'm', 'm')|$global:reviews|$global:fixes|$(Merges)" 'missing|0|0|0'
 Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
 Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
-Check 'gate: high risk merges once, no needs-human' "$(Loop -labels 'risk:high' -visual 'a')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|1|0'
 # --- the merge gate: a command, not a loop; every refusal asserts that nothing merged ---
 function Gate([string[]]$visual = @(), [string]$verdict = '', [string]$digest = '', [switch]$Merge) { $global:calls = @(); $global:visual = $visual; Invoke-MergeGate 1 5 $base $verdict $digest -Merge:$Merge }
 function Word($g) { "$($g.word)|$(Merges)" }
-function Fresh { $null = Loop; Set-Content "$base-triage.log" 'EVIDENCE: none'; $global:labels = @() }
+function Fresh { $null = Loop; Set-Content "$base-triage.log" 'EVIDENCE: none' }
 Fresh
 Check 'merge gate: no evidence needed, merges by head sha' (Word (Gate -Merge)) 'merged|1'
 Check 'merge gate: it merged the head it read' (@($global:calls -match '^pr merge 5 --squash --delete-branch --match-head-commit abc$').Count) 1
-$global:labels = 'risk:high', 'needs-human'
-Check 'merge gate: risk and needs-human are not read, the owner is not asked' "$(Word (Gate -Merge))|$(@($global:calls -match '^issue edit|^issue comment').Count)" 'merged|1|0'
+Check 'merge gate: the owner is not asked' "$(Word (Gate -Merge))|$(@($global:calls -match '^issue edit|^issue comment').Count)" 'merged|1|0'
 Fresh; $g = Gate
 Check 'merge gate: no -Merge only passes, and prints the head' "$(Word $g)|$($g.text -match 'HEAD: abc')" 'passed|0|True'
 Fresh; $global:checks = 'boom'
@@ -92,12 +85,12 @@ Fresh; $global:codes = 1; $global:ci = 'no checks reported'
 Check 'merge gate: a repo with no CI merges' (Word (Gate -Merge)) 'merged|1'
 Fresh; $global:dirty = 'dirty'
 Check 'merge gate: a tree that is not the head refuses' (Word (Gate -Merge)) 'failed|0'
-foreach ($f in '^issue view', '--json body') { Fresh; $global:ghFail = $f; Check "merge gate: gh failing on '$f' refuses" (Word (Gate -Merge)) 'failed|0' }
+foreach ($f in '--json body') { Fresh; $global:ghFail = $f; Check "merge gate: gh failing on '$f' refuses" (Word (Gate -Merge)) 'failed|0' }
 Fresh; $global:mergeCode = 1
 Check 'merge gate: GitHub refusing the merge is reported' (Word (Gate -Merge)) 'failed|1'
 
-# evidence required: the label forces it
-function Fresh2 { Fresh; $global:labels = 'evidence:visual' }
+# evidence required: no triage answer counts as required
+function Fresh2 { Fresh; Remove-Item "$base-triage.log" }
 foreach ($c in @('stale', 's'), @('missing', 'm')) { Fresh2; Check "merge gate: $($c[0]) evidence refuses" (Word (Gate $c[1] -Merge)) 'evidence|0' }
 Fresh2; $global:ghFail = '^run view'
 Check 'merge gate: a check: test that CI does not report as passed refuses' (Word (Gate 'a' -Merge)) 'evidence|0'
@@ -126,14 +119,13 @@ Remove-Item "$base-*"
 $fixtures = Join-Path $PSScriptRoot 'fixtures'
 $log = Join-Path $env:TEMP "wf-triage-$PID.log"
 Set-Content $log "reason`nSIZE: small`nEVIDENCE: none"
-Check 'required: triage none' (Test-VisualRequired @() $log '') $false
-Check 'required: label' (Test-VisualRequired 'evidence:visual' $log '') $true
-Check 'required: PR lists evidence' (Test-VisualRequired @() $log "## Evidence`n- a.png | x | visual") $true
-Check 'required: PR says None' (Test-VisualRequired @() $log "## Evidence`n`nNone`n") $false
+Check 'required: triage none' (Test-VisualRequired $log '') $false
+Check 'required: PR lists evidence' (Test-VisualRequired $log "## Evidence`n- a.png | x | visual") $true
+Check 'required: PR says None' (Test-VisualRequired $log "## Evidence`n`nNone`n") $false
 Set-Content $log 'EVIDENCE: visual'
-Check 'required: triage visual, also for a small issue' (Test-VisualRequired 'size:small' $log "## Evidence`nNone") $true
+Check 'required: triage visual, also for a small issue' (Test-VisualRequired $log "## Evidence`nNone") $true
 Remove-Item $log
-Check 'required: no triage answer counts as required' (Test-VisualRequired @() $log '') $true
+Check 'required: no triage answer counts as required' (Test-VisualRequired $log '') $true
 $m = Get-Manifest "## Evidence`r`n<!-- - <ref> | x | visual -->`r`nHead: ``abc1234```r`n- ``a.mp4`` | jumps | Visual | 0.4-0.9, 2-2.5`r`n- check:t | speed | timing`r`n## Decisions`r`n- no"
 Check 'manifest: head, items, comments and later sections ignored' "$($m.head)|$($m.items.Count)|$($m.items[0].ref)|$($m.items[0].kind)|$($m.items[0].windows)|$($m.items[1].n)" 'abc1234|2|a.mp4|visual|0.4-0.9, 2-2.5|2'
 

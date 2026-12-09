@@ -73,7 +73,7 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$R
 # Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
 # shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
 function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
-    $n = [int]((gh issue create --title $title --label wip --body-file (Save-Body "Part of #$parent.`n`n$findings")) -split '/')[-1]
+    $n = [int]((gh issue create --title $title --body-file (Save-Body "Part of #$parent.`n`n$findings")) -split '/')[-1]
     if ($n) { gh api "repos/{owner}/{repo}/issues/$parent/sub_issues" -F "sub_issue_id=$(gh api "repos/{owner}/{repo}/issues/$n" --jq .id)" | Out-Null }
     Say "MAJOR FINDINGS: $(if ($n) { "SUB-ISSUE #$n OPENED, WORKING IT NOW." } else { 'SUB-ISSUE NOT OPENED. FIXING THEM ANYWAY.' })"
     $n
@@ -94,8 +94,8 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         if ($round -eq 1) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
         $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' 'PLANNING', 'PLAN' -ProjectTools
         if ($sub) { gh issue close $sub --comment "Plan of #$issue revised." | Out-Null }
-        $issueNow = gh issue view $issue --json comments,labels | ConvertFrom-Json
-        if (@($issueNow.labels | ForEach-Object { $_.name }) -contains 'needs-human') { return '' }   # the planner parked it
+        if ((Get-Result "$logBase-plan$round.log" 'RESULT') -eq 'needs-human') { return 'The planner needs a human decision; its question is on the issue.' }
+        $issueNow = gh issue view $issue --json comments | ConvertFrom-Json
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
         if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
         $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW' -Round $round
