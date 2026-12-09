@@ -217,6 +217,7 @@ foreach ($a in $agents) {
     Check "agents: $n description ends as the diagram says" ($desc.EndsWith($a[2], [StringComparison]::Ordinal) -and ($desc -cnotmatch "Models: [^.]*\b($advisorNames)\b")) $true
     Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
     Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
+    if ($a[3]) { Check "agents: $n names its verdict only as the rule's words" ($text -cmatch '\bACCEPTED\b' -and $text -cmatch '\bNEED CHANGES\b' -and $text -notmatch '\bneeds changes\b' -and $text -cnotmatch '\baccepted\b') $true }
     Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:')) 0
 }
 
