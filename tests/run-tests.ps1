@@ -212,8 +212,8 @@ Check 'agents: advisor notes are in rules.md and in no agent' ((@($rules -cmatch
 foreach ($a in $agents) {
     $n = $a[0]; $text = Get-Content -Raw (Join-Path $root "agents\$n.md")
     $fm = if ($text -match '(?s)^---\r?\n(.*?)\r?\n---\r?\n') { $Matches[1] } else { '' }
-    $desc = [regex]::Match($fm, '(?m)^description: (.+)$').Groups[1].Value
-    Check "agents: $n name and model" ("$([regex]::Match($fm, '(?m)^name: (.+)$').Groups[1].Value)|$([regex]::Match($fm, '(?m)^model: (.+)$').Groups[1].Value)") "$n|$($a[1])"
+    $desc = [regex]::Match($fm, '(?m)^description: (.+?)\r?$').Groups[1].Value
+    Check "agents: $n name and model" ("$([regex]::Match($fm, '(?m)^name: (.+?)\r?$').Groups[1].Value)|$([regex]::Match($fm, '(?m)^model: (.+?)\r?$').Groups[1].Value)") "$n|$($a[1])"
     Check "agents: $n description ends as the diagram says" ($desc.EndsWith($a[2], [StringComparison]::Ordinal) -and ($desc -cnotmatch "Models: [^.]*\b($advisorNames)\b")) $true
     Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
     Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
