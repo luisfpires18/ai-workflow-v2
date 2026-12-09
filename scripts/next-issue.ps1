@@ -12,12 +12,10 @@ try {
     $issues = gh issue list --state open --limit 500 --json number,body,labels,milestone | ConvertFrom-Json
     if (-not $issues) { return }
     $open = @{}; foreach ($i in $issues) { $open[[int]$i.number] = $true }
-
     $milestones = gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" | ConvertFrom-Json
     $rank = @{}; $r = 0
     $milestones | Sort-Object @{ e = { if ($_.due_on) { [datetime]$_.due_on } else { [datetime]::MaxValue } } }, number |
         ForEach-Object { $rank[[int]$_.number] = $r++ }
-
     # A milestone description may list order and dependencies (v1 format):
     #   1. #328 Title (depends on: #325, #331)
     $taskRank = @{}; $taskDeps = @{}
@@ -29,7 +27,6 @@ try {
             $taskDeps[$id] = @([regex]::Matches($t.Groups[2].Value, '#(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
         }
     }
-
     # -Milestone matches the number, the full title, or its leading code: "M13" finds "M13: Balance", not "M13.1" or "M130".
     $msPattern = '^' + [regex]::Escape($Milestone) + '(?![\w.])'
     $candidates = $issues | Where-Object {
@@ -44,6 +41,5 @@ try {
         $true
     } | Sort-Object @{ e = { if ($_.milestone -and $rank.ContainsKey([int]$_.milestone.number)) { $rank[[int]$_.milestone.number] } else { [int]::MaxValue } } },
         @{ e = { if ($taskRank.ContainsKey([int]$_.number)) { $taskRank[[int]$_.number] } else { [int]::MaxValue } } }, number
-
     if ($candidates) { @($candidates)[0].number }
 } finally { Pop-Location }

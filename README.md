@@ -25,7 +25,7 @@ then, per milestone with no open issue left:
 - **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review, 3 times at most. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after that goes on with its findings posted. A PR still major after that parks: it never merges with a major finding.
 - **Visual review**: see below.
 - **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with `needs-human` and a comment. The loop goes on; only issues that depend on it wait.
-- **High risk** (`risk:high`): CI and review run, then the owner merges.
+- **High risk** (`risk:high`): merges like any PR; risk is informational.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
 - **Small change without an issue**: ask Claude in a normal session. The runner is for issues.
 
@@ -36,7 +36,8 @@ Enforced by the script, not by prose:
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
-- The runner never closes a milestone and never merges a `risk:high` PR.
+- The runner never closes a milestone.
+- `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on failing checks or CI, or stale evidence, and never adds `needs-human`. Last line `GATE: passed|merged|failed|timeout|evidence`.
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 

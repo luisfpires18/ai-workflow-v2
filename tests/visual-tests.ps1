@@ -71,6 +71,54 @@ Check 'gate: evidence still missing for the final reviewer parks' "$(Loop -visua
 Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
 Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
 Check 'gate: high risk merges once, no needs-human' "$(Loop -labels 'risk:high' -visual 'a')|$(Merges)|$(@($global:calls -match 'add-label needs-human').Count)" '|1|0'
+# --- the merge gate: a command, not a loop; every refusal asserts that nothing merged ---
+function Gate([string[]]$visual = @(), [string]$verdict = '', [string]$digest = '', [switch]$Merge) { $global:calls = @(); $global:visual = $visual; Invoke-MergeGate 1 5 $base $verdict $digest -Merge:$Merge }
+function Word($g) { "$($g.word)|$(Merges)" }
+function Fresh { $null = Loop; Set-Content "$base-triage.log" 'EVIDENCE: none'; $global:labels = @() }
+Fresh
+Check 'merge gate: no evidence needed, merges by head sha' (Word (Gate -Merge)) 'merged|1'
+Check 'merge gate: it merged the head it read' (@($global:calls -match '^pr merge 5 --squash --delete-branch --match-head-commit abc$').Count) 1
+$global:labels = 'risk:high', 'needs-human'
+Check 'merge gate: risk and needs-human are not read, the owner is not asked' "$(Word (Gate -Merge))|$(@($global:calls -match '^issue edit|^issue comment').Count)" 'merged|1|0'
+Fresh; $g = Gate
+Check 'merge gate: no -Merge only passes, and prints the head' "$(Word $g)|$($g.text -match 'HEAD: abc')" 'passed|0|True'
+Fresh; $global:checks = 'boom'
+Check 'merge gate: failing checks refuse' (Word (Gate -Merge)) 'failed|0'
+Fresh; $global:codes = 1; $global:ci = 'x failed'
+Check 'merge gate: failing CI refuses' (Word (Gate -Merge)) 'failed|0'
+Fresh; $global:codes = -1
+Check 'merge gate: CI that does not finish times out' (Word (Gate -Merge)) 'timeout|0'
+Fresh; $global:codes = 1; $global:ci = 'no checks reported'
+Check 'merge gate: a repo with no CI merges' (Word (Gate -Merge)) 'merged|1'
+Fresh; $global:dirty = 'dirty'
+Check 'merge gate: a tree that is not the head refuses' (Word (Gate -Merge)) 'failed|0'
+foreach ($f in '^issue view', '--json body') { Fresh; $global:ghFail = $f; Check "merge gate: gh failing on '$f' refuses" (Word (Gate -Merge)) 'failed|0' }
+Fresh; $global:mergeCode = 1
+Check 'merge gate: GitHub refusing the merge is reported' (Word (Gate -Merge)) 'failed|1'
+
+# evidence required: the label forces it
+function Fresh2 { Fresh; $global:labels = 'evidence:visual' }
+foreach ($c in @('stale', 's'), @('missing', 'm')) { Fresh2; Check "merge gate: $($c[0]) evidence refuses" (Word (Gate $c[1] -Merge)) 'evidence|0' }
+Fresh2; $global:ghFail = '^run view'
+Check 'merge gate: a check: test that CI does not report as passed refuses' (Word (Gate 'a' -Merge)) 'evidence|0'
+Fresh2; $global:heads = 'zzz'
+Check 'merge gate: evidence of another head than the PR head refuses' (Word (Gate 'a' -Merge)) 'failed|0'
+Fresh2; $g = Gate 'a'; $d = [regex]::Match($g.text, 'DIGEST: (\w{64})').Groups[1].Value
+Check 'merge gate: review run prints digest, evidence folder and items' "$($g.word)|$($d.Length)|$($g.text -match 'EVIDENCE: ')|$($g.text -match '1\. shot\.png.*1\.png')" 'passed|64|True|True'
+$ok = "SEEN 1: 1.png ok`nSEEN 2: the test asserts it`nPROVES 2: yes`nVERDICT: ACCEPTED"; $vf = "$base-verdict.txt"
+function Verdict([string]$text) { Set-Content $vf $text }
+Verdict $ok
+Check 'merge gate: the reviewed evidence and an accepted verdict merge' (Word (Gate 'a' $vf $d -Merge)) 'merged|1'
+Verdict ($ok -replace 'ACCEPTED', 'accept')
+Check 'merge gate: the legacy verdict word merges too' (Word (Gate 'a' $vf $d -Merge)) 'merged|1'
+Check 'merge gate: a wrong digest refuses' (Word (Gate 'a' $vf 'x' -Merge)) 'evidence|0'
+$global:sha = 'bad'
+Check 'merge gate: evidence that changed since the review refuses' (Word (Gate 'a' $vf $d -Merge)) 'evidence|0'
+$global:sha = ''; Remove-Item $vf
+Check 'merge gate: no verdict file refuses, whatever an earlier run left' (Word (Gate 'a' '' $d -Merge)) 'evidence|0'
+foreach ($c in @('NEED CHANGES', ($ok -replace 'ACCEPTED', 'NEED CHANGES')), @('no SEEN', "SEEN 2: the test`nPROVES 2: yes`nVERDICT: ACCEPTED"), @('no PROVES', "SEEN 1: 1.png ok`nSEEN 2: the test`nVERDICT: ACCEPTED")) {
+    Verdict $c[1]; Check "merge gate: verdict '$($c[0])' refuses" (Word (Gate 'a' $vf $d -Merge)) 'evidence|0'
+}
 Remove-Item "$base-*"
 
 # --- evidence.ps1 ---

@@ -88,23 +88,20 @@ function Get-HeadProblem([int]$issue, [string]$head) {
 # passed | merged | failed | timeout | evidence. With -Merge: the evidence must be the one reviewed ($digest) and $verdict the visual-tester's reply.
 function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict, [string]$digest, [switch]$Merge) {
     $head = gh pr view $pr --json headRefOid -q .headRefOid; $bad = $LASTEXITCODE
-    $labels = @(gh issue view $issue --json labels -q '.labels[].name'); $bad += $LASTEXITCODE
-    $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE
-    $out = @("HEAD: $head")
-    $end = { param($word, $text) @{ word = $word; text = (@($out) + $text) -join "`n" } }
+    $labels = @(gh issue view $issue --json labels -q '.labels[].name'); $bad += $LASTEXITCODE; $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE
+    $out = @("HEAD: $head"); $end = { param($word, $text) @{ word = $word; text = (@($out) + $text) -join "`n" } }
     if ($bad -or -not $head) { return & $end 'failed' 'GitHub did not answer for the PR or the issue.' }
     if ($p = Get-HeadProblem $issue $head) { return & $end 'failed' $p }
     $g = Invoke-CheckGate $issue $pr $base 1
-    if ($g.timeout) { return & $end 'timeout' $g.fail }
-    if ($g.fail) { return & $end 'failed' $g.fail }
+    if ($g.fail) { return & $end $(if ($g.timeout) { 'timeout' } else { 'failed' }) $g.fail }
     if (Test-VisualRequired $labels "$base-triage.log" $body) {
         $e = Get-Evidence $issue $pr "$base-evidence"
         if ($e.park -or $e.reject) { return & $end 'evidence' "$($e.park)$($e.reject)" }
         if ($e.head -ne $head) { return & $end 'failed' "The PR moved to $($e.head); run the gate again." }
         Set-CheckResults $e.items "$base-checks1.log" $head
         if ($c = @($e.items | Where-Object { $_.ref -like 'check:*' -and -not $_.passed })) { return & $end 'evidence' "The CI run does not report as passed: $($c.ref -join ', ')" }
-        $lines = $e.items | ForEach-Object { "$($_.n)|$($_.ref)|$($_.kind)|$($_.criterion)|$($_.windows)|$($_.sha256)" }
-        $d = -join [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n")).ForEach({ $_.ToString('x2') })
+        $lines = ($e.items | ForEach-Object { "$($_.n)|$($_.ref)|$($_.kind)|$($_.criterion)|$($_.windows)|$($_.sha256)" }) -join "`n"
+        $d = -join [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($lines)).ForEach({ $_.ToString('x2') })
         $out += "DIGEST: $d", "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
         if ($Merge) {
             if ($digest -ne $d) { return & $end 'evidence' 'That is not the evidence that was reviewed.' }

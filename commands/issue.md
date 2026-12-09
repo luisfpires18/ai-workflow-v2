@@ -19,4 +19,4 @@ Before starting, tell the user in one line which issue will run, on which reposi
 
 While it runs, watch its output file with the Monitor tool, and re-arm the monitor when it expires. The script prints one line per event (`STARTING #650 OF M5 - title...`, `SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: NEED CHANGES`). Pass each new line on as it is, with nothing added, and write nothing when there are no new lines.
 
-When the script exits, stop the monitor and report from its output: the size used, and whether the issue was merged, is waiting for the owner (high risk), was split into child issues, or was parked (with the reason line), and where the logs are. If it fails to start, show the error line and stop; do not work around it.
+When the script exits, stop the monitor and report from its output: the size used, and whether the issue was merged, was split into child issues, or was parked (with the reason line), and where the logs are. If it fails to start, show the error line and stop; do not work around it.
