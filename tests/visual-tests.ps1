@@ -261,14 +261,14 @@ Check 'a test that did not pass parks without a reviewer' "$(Outcome (Review @{}
 . (Join-Path $scripts 'review.ps1')
 $global:cmds = @()
 function Invoke-Agent($CommandLine, $Prompt, $Log, $TimeoutSec, $WorkDir) { $global:cmds += "$WorkDir> $CommandLine"; Set-Content $Log $quota; 0 }
-Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png', '2.png'
-Invoke-Reader agy 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png'
+$null = Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png', '2.png'
+$null = Invoke-Reader agy 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png'
 Check 'codex: read-only, images attached, run from the evidence folder' ($global:cmds[0] -like "$tmp\ev> codex exec -o `"$tmp\cmd.log.answer`" -C `"$Repo`" --sandbox read-only -i 1.png -i 2.png -") $true
 $added = $global:cmds[1].EndsWith('--add-dir "' + "$tmp\ev" + '"')
 Check 'agy: sees the evidence folder, and never swaps Gemini for Claude' "$($global:cmds.Count)|$added" '2|True'
-Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png' -Model 'gpt-6.2-sol low'
+$null = Invoke-Reader codex 'p' "$tmp\cmd.log" 'X' "$tmp\ev" '1.png' -Model 'gpt-6.2-sol low'
 Check 'codex: an image review runs on the ladder rung given' ($global:cmds[2] -like '*codex exec -m gpt-6.2-sol -c model_reasoning_effort=low -o *') $true
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'lib.ps1'), [ref]$null, [ref]$null)
 Invoke-Expression $ast.Find({ $args[0].Name -eq 'Invoke-Claude' }, $true).Extent.Text
 $MaxRetries = 0; $global:cmds = @(); $quota = 'fine'
 Invoke-Claude 'p' "$tmp\cmd2.log" 'opus' 'X' -ViewDir "$tmp\ev" -Effort xhigh | Out-Null
@@ -342,3 +342,126 @@ function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $globa
 $global:effort = ''; $global:says = @{ claude = "item 2 never leaves the ground`nVERDICT: unverified" }
 $v = Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\vfinal2" -Final -installed @('claude')
 Check 'final evidence review: what opus cannot verify goes to the fixer, no park' "$(Outcome $v)|$($v.findings -match 'never leaves the ground')|$global:effort" 'reject|True|xhigh|'
+
+# --- agent chain: real lib and review, a scripted Invoke-Agent. Rules answer in order; one with n answers n times. ---
+. (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1')
+$q = 'You have hit your usage limit.'; $MaxRetries = 0; $RetryWaitMin = 1; $TimeoutMin = 1
+function Rule($match, $say = '', $answer = $null, $code = 0, $n = $null) { @{ match = $match; say = $say; answer = $answer; code = $code; n = $n; used = 0 } }
+function Behave([object[]]$rules) { $global:rules = $rules; $global:cmds = @(); $global:sleeps = 0 }
+function Start-Sleep { $global:sleeps++ }
+function Invoke-Agent($CommandLine, $Prompt, $Log) {
+    $global:cmds += $CommandLine
+    $r = $global:rules | Where-Object { $CommandLine -match $_.match -and ($null -eq $_.n -or $_.used -lt $_.n) } | Select-Object -First 1
+    if (-not $r) { Add-Content $Log 'no rule'; return 1 }
+    $r.used++; Add-Content $Log $r.say
+    if ($CommandLine -match '^agy .*Read the file (\S+)') { $global:seen = [IO.File]::ReadAllText((Join-Path $Repo $Matches[1])) }
+    if ($null -ne $r.answer) {
+        if ($CommandLine -match '^codex exec.* -o "([^"]+)"') { Set-Content $Matches[1] $r.answer }
+        elseif ($CommandLine -match '^agy ') { Add-Content $Log (ConvertTo-Json ([ordered]@{ conversation_id = 'c'; status = 'SUCCESS'; response = $r.answer }) -Compress) }
+    }
+    [int]$r.code
+}
+$cl = "$tmp\cl.log"
+Behave @((Rule 'claude' $q))
+$thrown = try { $null = Invoke-Claude 'p' $cl 'opus' 'X'; '' } catch { "$_" }
+Check 'claude: no retries left, so no wait, and it throws' "$($thrown -match '^Claude still failing')|$global:sleeps|$($global:cmds.Count)" 'True|0|1'
+Behave @((Rule 'claude' $q)); $MaxRetries = 1; Remove-Item $cl
+$null = try { Invoke-Claude 'p' $cl 'opus' 'X' } catch { }
+Check 'claude: one retry is two runs and one wait' "$($global:cmds.Count)|$global:sleeps" '2|1'
+$MaxRetries = 0; Remove-Item $cl, "$cl.fable" -ErrorAction SilentlyContinue
+Behave @((Rule 'model fable' $q 0 0 1), (Rule 'model opus' 'ok'))
+Check 'claude: fable at quota falls to opus' "$(Invoke-Claude 'p' $cl 'fable' 'X')|$((Get-Content $cl) -join '')|$((Get-Content "$cl.fable") -join '')" "0|ok|$q"
+
+$rl = "$tmp\rd.log"
+Behave @((Rule 'codex' '' 'A'))
+$null = Invoke-Reader codex 'p' $rl 'X' -Model 'gpt-x'
+$null = Invoke-Reader codex 'p' $rl 'X' -CodexProfile chat -Model 'gpt-y low'
+Check 'codex: a model alone adds no effort' ($global:cmds[0] -like 'codex exec -m gpt-x -o *' -and $global:cmds[0] -notmatch ' -c ') $true
+Check 'codex: a profile, a model and an effort' ($global:cmds[1] -like 'codex exec -p chat -m gpt-y -c model_reasoning_effort=low -o *') $true
+Behave @((Rule '' 'x' 'A' -1))
+Remove-Item "$rl*"; $c = Invoke-Reader codex 'p' $rl 'X'
+Check 'codex: a timeout returns -1 and leaves no answer' "$c|$(Test-Path "$rl.answer")" '-1|False'
+Remove-Item "$rl*"; $c = Invoke-Reader agy 'p' $rl 'X'
+Check 'agy: a timeout returns -1 and leaves no answer' "$c|$(Test-Path "$rl.answer")" '-1|False'
+Check 'a timeout leaves one verdict hashtable and a string brief' "$(@(Get-Verdict 'p' "$tmp\gv" 'X', 'Y').Count)|$((Get-Brief 1 't' "$tmp\gb").GetType().Name)" '1|String'
+Behave @((Rule '^agy ' 'boom' $null 1), (Rule '^codex ' 'x' "BRIEF-START`nfacts`nBRIEF-END"))
+Check 'brief: agy fails with no limit, codex answers' (Get-Brief 1 't' "$tmp\gc") 'facts'
+Set-Content "$Repo\.runner-prompt.md" mine; $global:seen = ''
+Behave @((Rule '^agy ' '' 'A')); $null = Invoke-Reader agy 'the prompt' $rl 'X'
+$ok = "$global:seen|$((Get-Content "$Repo\.runner-prompt.md") -join '')|$(@(Get-ChildItem $Repo -Filter '.runner-prompt-*.md' -Force).Count)"
+Behave @((Rule '^agy ' '' $null -1)); $null = Invoke-Reader agy 'the prompt' $rl 'X'
+Check 'agy: its prompt file is its own, and removed after exit 0 and after a timeout' "$ok|$((Get-Content "$Repo\.runner-prompt.md") -join '')|$(@(Get-ChildItem $Repo -Filter '.runner-prompt-*.md' -Force).Count)" 'the prompt|mine|0|mine|0'
+Remove-Item "$Repo\.runner-prompt.md"
+
+$n = 0; function Chain([string[]]$rungs, $key = '', $retries = 0) { $script:n++; Invoke-Chain 'p' "$tmp\ch$script:n" $rungs $key $retries }
+Behave @((Rule '^codex exec -p chat' '' 'ADVICE'), (Rule '^codex' $q $null 1), (Rule '^claude' 'C'))
+$r = Chain 'codex gpt-6.2-sol low', 'chatgpt chat gpt-6-luna medium', 'claude opus'
+Check 'chain: the chatgpt route is a codex profile, and claude does not run' "$($r.who)|$($global:cmds.Count)|$($global:cmds[1] -like 'codex exec -p chat -m gpt-6-luna -c model_reasoning_effort=medium -o *')" 'chatgpt chat gpt-6-luna medium|2|True'
+Behave @((Rule '^codex' $q $null 1), (Rule '^claude' 'C'))
+$r = Chain 'codex gpt-6.2-sol low', 'chatgpt chat gpt-6-luna medium', 'claude opus'
+Check 'chain: every codex route at quota, claude answers, in order' "$($r.who)|$($global:cmds.Count)|$($global:cmds[0] -like 'codex exec -m*')|$($global:cmds[1] -like 'codex exec -p chat*')|$($global:cmds[2] -like 'claude *')" 'claude opus|3|True|True|True'
+Behave @((Rule '^agy ' $q $null 1), (Rule '^codex' '' 'A'))
+$r = Chain 'agy m1', 'agy m2', 'codex'
+Check 'chain: agy rungs at quota go in the given order, then codex' "$($r.who)|$($global:cmds[0] -match '--model m1 ')|$($global:cmds[1] -match '--model m2 ')|$($global:cmds.Count)" 'codex|True|True|3'
+Behave @((Rule '^codex' 'x' 'A' -1), (Rule '^claude' 'C'))
+$r = Chain 'codex', 'claude opus'
+Check 'chain: a timeout stops it at once, with a distinct result' "$($r.who)|$($global:cmds.Count)" 'timeout|1'
+Behave @((Rule '' 'x' 'A'))
+$bad = @(@('codex gpt&calc'), @('claude "x|y"'), @('agy'), @('foo bar'), @('claude opus', 'codex'), @('chatgpt'), @('codex a b c d'), @(''))
+Check 'chain: a malformed rung throws before any process starts' "$(@($bad | Where-Object { try { $null = Chain $_; $false } catch { $true } }).Count)|$($global:cmds.Count)" "$($bad.Count)|0"
+function Get-Command { if ($args[0] -ne 'agy') { Microsoft.PowerShell.Core\Get-Command @args } }   # agy is not installed
+$r = Chain 'agy m', 'codex'
+Check 'chain: a tool that is not installed is skipped' "$($r.who)|$($global:cmds.Count)" 'codex|1'
+Remove-Item function:Get-Command
+foreach ($v in 'NEED CHANGES', 'ACCEPTED') {
+    Behave @((Rule '^codex' '' 'no verdict here'), (Rule '^claude' '' $null 0)); $global:rules[1].say = "fine`nVERDICT: $v"
+    $r = Chain 'codex', 'claude opus' 'VERDICT'
+    Check "chain: an answer without the key is passed over ($v)" "$($r.who)|$($r.text -match "VERDICT: $v")" 'claude opus|True'
+}
+Behave @((Rule '^agy ' '' 'I hit a rate limit in the code.'))
+$r = Chain 'agy m' 'VERDICT' 1
+Check 'chain: an answer without the key is no limit and no wait' "[$($r.who)]|$global:sleeps" '[]|0'
+Behave @((Rule '^claude' "the rate limit logic is fine`nRESULT: done"))
+$r = Chain 'claude opus' '' 1
+Check 'chain: claude naming a limit in a finished answer is an answer' "$($r.who)|$global:sleeps" 'claude opus|0'
+Behave @((Rule '^codex' $q $null 1), (Rule '^claude' $q))
+$r = Chain 'codex', 'claude opus' '' 1
+Check 'chain: all at quota waits once per retry and returns none, no throw' "[$($r.who)]|$global:sleeps" '[]|1'
+$global:sleeps = 0; $r = Chain 'codex', 'claude opus' '' 0
+Check 'chain: no retries, no wait' "[$($r.who)]|$global:sleeps" '[]|0'
+Behave @((Rule '^codex' $q $null 1 1), (Rule '^codex' '' 'A'))
+$r = Chain 'codex' '' 1
+Check 'chain: quota on pass 1, an answer on pass 2' "$($r.who)|$global:sleeps" 'codex|1'
+Behave @((Rule '^codex' 'segfault' $null 1))
+$r = Chain 'codex' '' 2
+Check 'chain: failures that are no limit do not wait' "[$($r.who)]|$global:sleeps" '[]|0'
+Behave @((Rule 'model fable' $q 0), (Rule 'model opus' 'boom' $null 1)); Set-Content "$tmp\ch$($n + 1)-p0-1.log.answer" stale
+$r = Chain 'claude fable medium'
+Check 'chain: fable at quota then opus failing is no answer, a stale answer is ignored' "[$($r.who)]|$($global:cmds.Count)" '[]|2'
+Remove-Item function:Rule, function:Behave, function:Invoke-Agent, function:Start-Sleep
+
+# --- agent.ps1 as a process, with fake agy, codex and claude on PATH ---
+$bin = "$tmp\agentbin"; New-Item -ItemType Directory $bin -Force | Out-Null; $calls = "$bin\calls.log"
+$quotaCmd = "echo error: Individual quota reached.`r`nexit /b 1"
+Set-Content "$bin\agy.cmd" "@echo off`r`necho agy>> `"$calls`"`r`n$quotaCmd"
+Set-Content "$bin\claude.cmd" "@echo off`r`necho claude>> `"$calls`"`r`nif exist `"$bin\claude-ok`" (echo C-OK& exit /b 0)`r`n$quotaCmd"
+Set-Content "$bin\codex.cmd" "@echo off`r`necho codex %*>> `"$calls`"`r`nset chat=`r`nset out=`r`n:next`r`nif `"%~1`"==`"`" goto done`r`nif `"%~1`"==`"-p`" if `"%~2`"==`"chat`" set chat=1`r`nif `"%~1`"==`"-o`" set out=%~2`r`nshift`r`ngoto next`r`n:done`r`nif defined chat if defined out (echo ADVICE-OK> `"%out%`"& exit /b 0)`r`n$quotaCmd"
+Set-Content "$bin\prompt.md" 'advise'
+$oldPath = $env:PATH; $env:PATH = "$bin;$env:PATH"
+function Agent([string]$rungs, $extra = @()) { Remove-Item $calls -ErrorAction SilentlyContinue; $global:out = @(powershell -NoProfile -File (Join-Path $scripts 'agent.ps1') -PromptFile "$bin\prompt.md" -Rungs $rungs -Repo $Repo -MaxRetries 0 @extra); $LASTEXITCODE }
+$all = 'agy gemini-4-carbon-high;agy claude-opus-5-5-high;codex gpt-6.2-sol low;chatgpt chat gpt-6-luna medium;claude fable medium'
+$code = Agent $all
+Check 'agent.ps1: quota down the chain, the chatgpt profile answers' "$code|$($global:out -contains 'ADVICE-OK')|$($global:out[-1])|$(@(Get-Content $calls) -contains 'claude')" '0|True|AGENT: chatgpt chat gpt-6-luna medium|False'
+Set-Content "$bin\codex.cmd" "@echo off`r`n$quotaCmd"; Set-Content "$bin\claude-ok" x
+$code = Agent $all
+Check 'agent.ps1: everything but claude at quota, claude answers' "$code|$($global:out -match 'C-OK' -join '')|$($global:out[-1])" '0|C-OK|AGENT: claude fable medium'
+Remove-Item "$bin\claude-ok"
+$code = Agent $all
+Check 'agent.ps1: everything at quota is none, with no exception text' "$code|$($global:out[-1])|$(@($global:out -match 'Exception|At line').Count)" '1|AGENT: none|0'
+Remove-Item $calls -ErrorAction SilentlyContinue; $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; $null = powershell -NoProfile -File (Join-Path $scripts 'agent.ps1') -PromptFile "$bin\prompt.md" -Repo $Repo 2>&1; $ErrorActionPreference = $prev
+Check 'agent.ps1: without -Rungs it fails before any call' "$LASTEXITCODE|$(Test-Path $calls)" '1|False'
+Set-Content "$bin\agy.cmd" "@echo off`r`necho agy>> `"$calls`"`r`nping -n 120 127.0.0.1 >nul"
+$t0 = Get-Date; $code = Agent 'agy gemini-4-carbon-high;codex gpt-6.2-sol low' @('-TimeoutMin', '0.05')
+Check 'agent.ps1: a timeout is AGENT: timeout, exit 2, quick, and nothing runs after it' "$code|$($global:out[-1])|$(((Get-Date) - $t0).TotalSeconds -lt 30)|$(@(Get-Content $calls) -join ',')" '2|AGENT: timeout|True|agy'
+$env:PATH = $oldPath
+Check 'agent.ps1: runs no gh or git' ((Get-Content -Raw (Join-Path $scripts 'agent.ps1')) -match '\b(gh|git)\s') $false

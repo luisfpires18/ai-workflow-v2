@@ -2,20 +2,22 @@
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer.
 # $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
 # $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id; then agy does not swap to its Claude models.
-function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model) {
+function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model, [string]$CodexProfile) {
     if ($tool -eq 'codex') {
-        $m, $e = $Model -split ' '; $with = if ($Model) { " -m $m -c model_reasoning_effort=$e" }
+        $m, $e = $Model -split ' '; $with = "$(if ($CodexProfile) { " -p $CodexProfile" })$(if ($m) { " -m $m" })$(if ($e) { " -c model_reasoning_effort=$e" })"
         $cmd = "codex exec$with -o `"$log.answer`" --sandbox read-only -"; $dir = $Repo
         # Images by relative name, run from the evidence folder: the line stays within cmd's limit.
         if ($EvidenceDir) { $cmd = "codex exec$with -o `"$log.answer`" -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
-        if (Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing) { Remove-Item "$log.answer" -ErrorAction SilentlyContinue }; return   # failed: no answer
+        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing
+        if ($code) { Remove-Item "$log.answer" -ErrorAction SilentlyContinue }   # failed: no answer
+        return $code
     }
     # agy ignores stdin: the prompt is a file for the run only, not under .git (in a worktree that is a file).
-    $file = Join-Path $Repo '.runner-prompt.md'
-    [IO.File]::WriteAllText($file, $prompt)
-    $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file .runner-prompt.md and follow its instructions exactly. Do not write a plan; just answer.`""
+    $file = Join-Path $Repo ".runner-prompt-$('{0:x8}' -f (Get-Random)).md"   # new for every run: a file the repo has is never opened
+    $fs = [IO.File]::Open($file, 'CreateNew'); $w = New-Object IO.StreamWriter $fs; $w.Write($prompt); $w.Dispose()
+    $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file $(Split-Path $file -Leaf) and follow its instructions exactly. Do not write a plan; just answer.`""
     if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
-    foreach ($model in $(if ($Model) { $Model } else { 'gemini-4-carbon-high', 'claude-opus-5-5-high' })) {
+    try { foreach ($model in $(if ($Model) { $Model } else { 'gemini-4-carbon-high', 'claude-opus-5-5-high' })) {
         $code = Invoke-Agent ($cmd -replace 'gemini-4-carbon-high', $model) '' $log ($TimeoutMin * 60) $Repo $doing
         # agy's log can repeat prompt text, so its answer is only the "response" of the result a finished run prints.
         $result = Select-String -Path $log -Pattern '^\{"conversation_id"' | Select-Object -Last 1 | ForEach-Object { $_.Line | ConvertFrom-Json }
@@ -24,8 +26,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
         if ($EvidenceDir -or $model -like 'claude*' -or -not (Test-LimitHit $log)) { break }
         Say 'AGY GEMINI OUT OF USAGE. TRYING AGY WITH CLAUDE OPUS.'
         Remove-Item $log   # else the Gemini error would make a Claude answer look like a limit hit
-    }
-    Remove-Item $file -ErrorAction SilentlyContinue
+    }; return $code } finally { Remove-Item $file -ErrorAction SilentlyContinue }
 }
 # Investigation before planning, on a non-Claude model, so the planner starts from a short brief
 # instead of spending its own context on exploring. agy first, then codex. Returns the brief,
@@ -35,13 +36,47 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     foreach ($tool in 'agy', 'codex') {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-brief-$tool.log"
-        Invoke-Reader $tool $prompt $log 'INVESTIGATING'
+        $null = Invoke-Reader $tool $prompt $log 'INVESTIGATING'
         if (-not (Test-Path $log)) { continue }
         $m = [regex]::Matches("$(Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue)", '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
         if ($m -and $m.Groups[1].Value.Trim()) { Say "$($tool.ToUpper()) INVESTIGATION DONE. PROCEEDING NEXT STEP"; return $m.Groups[1].Value.Trim() }
         if (Test-LimitHit $log) { Say "$($tool.ToUpper()) OUT OF USAGE. TRYING THE NEXT TOOL." }
     }
     ''
+}
+# Advice for a Claude session: the first of $Rungs (in order) that answers, as @{ who = rung; text }; @{ who = 'timeout' } when one times out
+# (the chain stops there); @{ who = '' } when none answers. A usage limit goes to the next rung; when all are out it waits and goes again, $Retries times.
+# Rung: 'agy <model>' | 'codex [model [effort]]' | 'chatgpt <codex profile> [model [effort]]' | 'claude <model> [effort]', in that order.
+# $Key: an answer counts only with a "KEY: value" line, as the verdict of a review.
+function Invoke-Chain([string]$prompt, [string]$logBase, [string[]]$Rungs, [string]$Key, [int]$Retries = $MaxRetries) {
+    $tools = [ordered]@{ agy = 2, 2; codex = 1, 3; chatgpt = 2, 4; claude = 2, 3 }; $last = 0
+    $parsed = @(foreach ($r in $Rungs) {
+        $t = @($r -split '\s+' | Where-Object { $_ }); $at = @($tools.Keys).IndexOf($t[0])
+        if ($at -lt $last -or $t.Count -lt $tools[$at][0] -or $t.Count -gt $tools[$at][1] -or @($t | Where-Object { $_ -notmatch '^[\w.-]+$' })) { throw "Bad rung '$r': use agy <model>, codex [model [effort]], chatgpt <profile> [model [effort]], claude <model> [effort], in that order." }
+        $last = $at; @{ tool = $t[0]; t = $t; name = $t -join ' ' }
+    })
+    for ($pass = 0; $pass -le $Retries; $pass++) {
+        $hit = $false; $i = 0
+        foreach ($r in $parsed) {
+            $i++; $t = $r.t
+            if (-not (Get-Command $(if ($r.tool -eq 'chatgpt') { 'codex' } else { $r.tool }) -ErrorAction SilentlyContinue)) { continue }
+            $log = "$logBase-p$pass-$i.log"; Remove-Item $log, "$log.answer", "$log.fable" -ErrorAction SilentlyContinue
+            $code = switch ($r.tool) {
+                'agy' { Invoke-Reader 'agy' $prompt $log 'ADVISING' -Model $t[1] }
+                'codex' { Invoke-Reader 'codex' $prompt $log 'ADVISING' -Model ($t[1..2] -join ' ').Trim() }
+                'chatgpt' { Invoke-Reader 'codex' $prompt $log 'ADVISING' -CodexProfile $t[1] -Model (@($t | Select-Object -Skip 2) -join ' ') }
+                'claude' { & { $MaxRetries = 0; try { $c = Invoke-Claude "$prompt`n`nEnd your final message with one line: ``RESULT: done``." $log $t[1] 'ADVISING' -ViewDir $Repo -Effort $t[2]; Save-Answer $c $log; $c } catch { if ("$_" -notmatch '^Claude still failing') { throw }; 1 } } }
+            }
+            if ($code -eq -1) { return @{ who = 'timeout' } }
+            if (Test-Path "$log.answer") {
+                $text = Get-Content -Raw -Encoding UTF8 "$log.answer"
+                if ("$text".Trim() -and (-not $Key -or (Get-Result "$log.answer" $Key))) { return @{ who = $r.name; text = $text } }
+            } elseif ((Test-LimitHit $log) -or (Test-LimitHit "$log.fable")) { $hit = $true; Say "$($r.name.ToUpper()) OUT OF USAGE. TRYING THE NEXT." }
+        }
+        if (-not $hit -or $pass -ge $Retries) { break }
+        Say "ALL OUT OF USAGE. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60)
+    }
+    @{ who = '' }
 }
 $ladder = @(   # one rung per review round of a plan or a PR, model and effort; round 6 is the emergency one
     @{ codex = 'gpt-6-luna medium';    agy = 'gemini-4-hydrogen-medium'; claude = 'haiku high' }
@@ -60,7 +95,7 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$R
         if ($reviewer -eq 'claude' -and $got) { break }
         if (-not $rung[$reviewer] -or -not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-$reviewer.log"; $model, $effort = $rung[$reviewer] -split ' '; $name = "$reviewer $($rung[$reviewer])".ToUpper()
-        if ($reviewer -eq 'claude') { Save-Answer (Invoke-Claude $prompt $log $model $Step[0] -Effort $effort) $log } else { Invoke-Reader $reviewer $prompt $log $Step[0] -Model $rung[$reviewer] }
+        if ($reviewer -eq 'claude') { Save-Answer (Invoke-Claude $prompt $log $model $Step[0] -Effort $effort) $log } else { $null = Invoke-Reader $reviewer $prompt $log $Step[0] -Model $rung[$reviewer] }
         $verdict = Get-Result "$log.answer" 'VERDICT'
         if ($verdict -in 'accept', 'minor', 'major') { $got += @{ verdict = $verdict; name = $name.ToLower(); log = $log } }
         Say $(if ($verdict -eq 'accept') { "$name $($Step[1]) DONE: ACCEPTED" } elseif ($verdict -in 'minor', 'major') { "$name $($Step[1]) DONE: NEED CHANGES ($($verdict.ToUpper()))" }
@@ -143,7 +178,7 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
         $results += $r
         if ($installed -notcontains $name) { continue }
         if ($name -eq 'claude') { Save-Answer (Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir -Effort $(if ($Final) { 'xhigh' })) $r.log }
-        else { Invoke-Reader $name $prompt $r.log 'REVIEWING THE EVIDENCE' $dir $images }
+        else { $null = Invoke-Reader $name $prompt $r.log 'REVIEWING THE EVIDENCE' $dir $images }
         $r.verdict = Get-VisualVerdict $r.log $mine; $r.why = if ($r.verdict -eq 'unavailable') { 'out of usage' }
         if ($name -eq 'codex' -and (Get-Content -Raw $r.log -ErrorAction SilentlyContinue) -match '(?m)^model: (\S+)') { $r.model = $Matches[1] }
         $text = Get-Content -Raw -Encoding UTF8 "$($r.log).answer" -ErrorAction SilentlyContinue

@@ -10,7 +10,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         Say "$($who.ToUpper()) IS $Doing..."
     }
     $git = Join-Path $WorkDir '.git'; if (Test-Path $git -PathType Leaf) { $git = [IO.Path]::Combine($WorkDir, ((Get-Content $git -First 1) -replace '^gitdir: ')) }   # a worktree: .git is a file naming the real folder
-    $events = Join-Path $git 'runner-events.log'; $seen = 0; if (Test-Path $git -PathType Container) { Set-Content $events $null }   # tools append progress lines while it exists
+    $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }   # tools append progress lines while it exists; a session that already has the file keeps it
     $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
         $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
@@ -22,7 +22,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
             if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; return -1 }
         } until ($done)
         return $p.ExitCode
-    } finally { Remove-Item $in, $events -ErrorAction SilentlyContinue }
+    } finally { Remove-Item $in -ErrorAction SilentlyContinue; if ($own) { Remove-Item $events -ErrorAction SilentlyContinue } }
 }
 # Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.
 function Get-Result([string]$Log, [string]$Key) {
@@ -56,4 +56,33 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
     $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')) + "- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it.`n")
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
+}
+# One fresh Claude session. Waits and retries while a usage limit or API error stops it.
+# $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
+# Returns the exit code (-1 = timed out).
+function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir, [string]$Effort) {
+    # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
+    $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
+    # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins,
+    # its .mcp.json, and the account's connectors minus the project's deniedMcpServers. No user settings.
+    # Not --strict-mcp-config here: it also removes connectors (LorEvolve and the like).
+    if ($ProjectTools -and (Test-Path (Join-Path $Repo '.claude\settings.json'))) {
+        $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
+    }
+    if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
+    if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+    for ($try = 0; $try -le $MaxRetries; $try++) {
+        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
+        if ($code -eq -1) { Say "$($model.ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
+        if ($code -eq 0 -and -not (Test-LimitHit $log)) {
+            if ($Step[1]) { Say "$($model.ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
+            return $code
+        }
+        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus') -replace ' --effort \S+', ' --effort xhigh'; $try--; continue }
+        if ($try -lt $MaxRetries) {
+            Say "$($model.ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
+            Start-Sleep -Seconds ($RetryWaitMin * 60)
+        }
+    }
+    throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }

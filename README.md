@@ -100,6 +100,8 @@ One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size smal
 
 Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
 
+A Claude session gets one read-only answer from other agents with `powershell -File scripts\agent.ps1 -PromptFile f -Rungs 'agy <model>;codex [model [effort]];chatgpt <profile> [model [effort]];claude <model> [effort]' [-Key VERDICT]`. The rungs, in that order, are tried in turn; a usage limit goes to the next, and when all are out it waits and goes again. `chatgpt` is `codex exec -p <profile>`: the profile is `$CODEX_HOME/<profile>.config.toml`, its own login. It prints the answer, then `AGENT: <rung>` (exit 0), `AGENT: timeout` (exit 2) or `AGENT: none` (exit 1). It picks no model and decides nothing; the answer is advice, not a `RESULT` line.
+
 ## Plugin and hooks
 
 The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run` and `/ai-workflow:issue` commands and three hooks, which exist only where the plugin is enabled:
