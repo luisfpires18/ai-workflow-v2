@@ -40,7 +40,7 @@ Enforced by the script, not by prose:
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
-Every agent also gets [prompts/rules.md](prompts/rules.md). Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Visual evidence
 
@@ -114,6 +114,10 @@ The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. I
 claude plugin marketplace add <owner>/<repo>
 claude plugin install ai-workflow@ai-workflow
 ```
+
+The plugin also holds eight role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`, `visual-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
+The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and the runner does not use the agents yet.
+`.	estsgents-smoke.ps1` runs each agent and model on the real CLI (spends usage); `.	estsun-tests.ps1` checks the files offline.
 
 After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. Runner sessions do not load plugin hooks.
 
