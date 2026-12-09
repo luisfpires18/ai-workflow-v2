@@ -1,6 +1,5 @@
 # Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1 (uses $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
-# One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer.
-# $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
+# One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer. $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
 # $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id; then agy does not swap to its Claude models.
 function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model, [string]$CodexProfile) {
     if ($tool -eq 'codex') {
@@ -28,9 +27,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
         Remove-Item $log   # else the Gemini error would make a Claude answer look like a limit hit
     }; return $code } finally { Remove-Item $file -ErrorAction SilentlyContinue }
 }
-# Investigation before planning, on a non-Claude model, so the planner starts from a short brief
-# instead of spending its own context on exploring. agy first, then codex. Returns the brief,
-# or '' when neither is installed or answers; the planner then investigates by itself.
+# Investigation before planning, on a non-Claude model, so the planner starts from a short brief instead of spending its own context on exploring. agy first, then codex. Returns the brief, or '' when neither is installed or answers; the planner then investigates by itself.
 function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     $prompt = Get-Prompt 'brief' @{ ISSUE = $issue; ISSUE_TEXT = $issueText }
     foreach ($tool in 'agy', 'codex') {
@@ -44,8 +41,7 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     }
     ''
 }
-# Advice for a Claude session: the first of $Rungs (in order) that answers, as @{ who = rung; text }; @{ who = 'timeout' } when one times out
-# (the chain stops there); @{ who = '' } when none answers. A usage limit goes to the next rung; when all are out it waits and goes again, $Retries times.
+# Advice for a Claude session: the first of $Rungs (in order) that answers, as @{ who = rung; text }; @{ who = 'timeout' } when one times out (the chain stops there); @{ who = '' } when none answers. A usage limit goes to the next rung; when all are out it waits and goes again, $Retries times.
 # Rung: 'agy <model>' | 'codex [model [effort]]' | 'chatgpt <codex profile> [model [effort]]' | 'claude <model> [effort]', in that order.
 # $Key: an answer counts only with a "KEY: value" line, as the verdict of a review.
 function Invoke-Chain([string]$prompt, [string]$logBase, [string[]]$Rungs, [string]$Key, [int]$Retries = $MaxRetries) {
@@ -86,8 +82,7 @@ $ladder = @(   # one rung per review round of a plan or a PR, model and effort; 
     @{ codex = 'gpt-6.2-sol low';      agy = 'gemini-4-neon-medium';     claude = 'opus high' }
     @{ codex = 'gpt-6.2-astra medium'; agy = 'gemini-4-neon-high';       claude = 'fable medium' }   # fable out: opus xhigh (Invoke-Claude)
     @{ agy = 'claude-opus-5-5-high'; claude = 'fable medium' })   # after the emergency: agy's Claude, its own quota
-# One review round. codex and agy (Antigravity) each review alone with the rung's model; one that is not installed, fails or
-# gives no verdict is left out. claude reviews only when neither answered. After round 6 agy's Claude reviews alone. The stricter verdict wins.
+# One review round. codex and agy (Antigravity) each review alone with the rung's model; one that is not installed, fails or gives no verdict is left out. claude reviews only when neither answered. After round 6 agy's Claude reviews alone. The stricter verdict wins.
 # $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log; findings (of all who did not accept) }.
 function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$Round = 1) {
     $rung = $ladder[[Math]::Min($Round, 7) - 1]; $got = @(); $log = ''
@@ -105,8 +100,7 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$R
     @{ verdict = "$(@('major', 'minor', 'accept' | Where-Object { @($got | ForEach-Object { $_.verdict }) -contains $_ })[0])"; reviewer = @($got | ForEach-Object { $_.name }) -join ' and '; log = $log
        findings = ($open | ForEach-Object { "$($_.name):`n$(Get-LogTail "$($_.log).answer")" }) -join "`n`n" }
 }
-# Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
-# shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
+# Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number. shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
 function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
     $n = [int]((gh issue create --title $title --body-file (Save-Body "Part of #$parent.`n`n$findings")) -split '/')[-1]
     if ($n) { gh api "repos/{owner}/{repo}/issues/$parent/sub_issues" -F "sub_issue_id=$(gh api "repos/{owner}/{repo}/issues/$n" --jq .id)" | Out-Null }
@@ -159,8 +153,7 @@ function Get-VisualVerdict([string]$log, $items) {
     }
     'accept'
 }
-# codex and agy each review alone, claude only when neither can run. All take images only (tests/visual-smoke.ps1), so audio and
-# timing need a passed test. Returns @{ results; findings (for the fixer); park (no honest verdict) }. -Final: only claude opus at xhigh effort judges, and what it cannot verify is a finding, not a park.
+# codex and agy each review alone, claude only when neither can run. All take images only (tests/visual-smoke.ps1), so audio and timing need a passed test. Returns @{ results; findings (for the fixer); park (no honest verdict) }. -Final: only claude opus at xhigh effort judges, and what it cannot verify is a finding, not a park.
 function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$logBase, [switch]$Final,
         [string[]]$installed = @($(if ($Final) { 'claude' } else { 'codex', 'agy', 'claude' }) | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue })) {
     $mine = @($items | Where-Object { if ($_.ref -like 'check:*') { $_.passed } else { $_.kind -eq 'visual' } }); $open = @($items | Where-Object { $mine -notcontains $_ })

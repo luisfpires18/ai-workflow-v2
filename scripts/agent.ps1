@@ -5,7 +5,8 @@ param([string]$PromptFile = $(throw '-PromptFile is required'), [string]$Rungs =
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'lib.ps1'); . (Join-Path $PSScriptRoot 'review.ps1')
+$g = Get-GitDir $Repo; $launch = if (Test-Path "$g\runner-claim") { "$g\runner-launcher.pid" }; if ($launch) { Set-Content $launch $PID }   # in a claimed worktree: its release stops this chain
 $dir = Join-Path $env:TEMP "ai-workflow-agent-$PID"; New-Item -ItemType Directory -Force $dir | Out-Null
-$r = Invoke-Chain (Get-Content -Raw -Encoding UTF8 $PromptFile) "$dir\agent" ($Rungs -split ';') $Key
+try { $r = Invoke-Chain (Get-Content -Raw -Encoding UTF8 $PromptFile) "$dir\agent" ($Rungs -split ';') $Key } finally { if ($launch) { Remove-Item $launch -EA 0 } }
 if ($r.text) { $r.text.TrimEnd() }
 if ($r.who -eq 'timeout') { 'AGENT: timeout'; exit 2 } elseif ($r.who) { "AGENT: $($r.who)" } else { 'AGENT: none'; exit 1 }
