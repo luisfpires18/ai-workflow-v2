@@ -195,6 +195,11 @@ Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Tes
 $p = Get-Prompt 'plan' @{ FINDINGS = 'F-MARK'; BRIEF = 'B-MARK' }
 Check 'runner prompts: rules, then RESULT, then findings and brief' (@('Do not merge', 'RESULT: done', 'F-MARK', 'B-MARK' | ForEach-Object { $p.IndexOf($_) }) -join ',' -match '^(\d+),(\d+),(\d+),(\d+)$' -and [int]$Matches[1] -lt [int]$Matches[2] -and [int]$Matches[2] -lt [int]$Matches[3] -and [int]$Matches[3] -lt [int]$Matches[4]) $true
 Check 'runner prompts: rule 5 still sends a question to the issue' ($p.Contains('comment the exact question on the issue and stop.')) $true
+$ruleLines = Get-Content (Join-Path $root 'prompts\rules.md')
+foreach ($n in 'plan', 'implement-issue', 'fix-review') {
+    $q = Get-Prompt $n @{}; $l = $q -split '\r?\n'
+    Check "runner prompts: $n has every rule but BLOCKED as a whole line, then RESULT, no BLOCKED" (@($ruleLines | Where-Object { $_ -cnotmatch 'BLOCKED:' -and $l -cnotcontains $_ }).Count + [int]($q -cmatch 'BLOCKED:') + [int](@($l | Where-Object { $_ -cmatch '^- End your final message with one line:' -and $_ -cmatch 'credentials or access' -and $_ -cmatch 'needs-human' }).Count -ne 1)) 0
+}
 
 # --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
 . (Join-Path $scripts 'review.ps1')
@@ -240,6 +245,8 @@ $agents = @(
 )
 $rules = Get-Content (Join-Path $root 'prompts\rules.md')
 $vl = @($rules -cmatch 'VERDICT:')
+$bl = @($rules -cmatch 'BLOCKED:')
+Check 'agents: rules.md has one BLOCKED line with exactly the three kinds' "$($bl.Count)|$(([regex]::Matches($bl[0], '`([a-z-]+)`') | ForEach-Object { $_.Groups[1].Value }) -join '|')" '1|technical|invalid-plan|external'
 Check 'agents: agents/ holds exactly the 8 files' ((Get-ChildItem (Join-Path $root 'agents') -File | ForEach-Object Name | Sort-Object) -join ',') (($agents | ForEach-Object { "$($_[0]).md" } | Sort-Object) -join ',')
 Check 'agents: rules.md has one verdict line, naming the agents that end with it' "$($vl.Count)|$(([regex]::Match($vl[0], '^- The (.+) agents end').Groups[1].Value -split ', | and ' | Sort-Object) -join ',')" "1|$((($agents | Where-Object { $_[3] } | ForEach-Object { $_[0] }) | Sort-Object) -join ',')"
 Check 'agents: the verdict lines are exactly the two literals' (([regex]::Matches($vl[0], '`(VERDICT: [^`]+)`') | ForEach-Object { $_.Groups[1].Value }) -join '|') 'VERDICT: ACCEPTED|VERDICT: NEED CHANGES'
@@ -256,7 +263,7 @@ foreach ($a in $agents) {
     Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
     Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
     if ($a[3]) { Check "agents: $n names its verdict only as the rule's words" ($text -cmatch '\bACCEPTED\b' -and $text -cmatch '\bNEED CHANGES\b' -and $text -notmatch '\bneeds changes\b' -and $text -cnotmatch '\baccepted\b') $true }
-    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:')) 0
+    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:|BLOCKED:')) 0
 }
 
 # toolkit: agents that run or validate asset, image and audio work read API.md and report PASS/WAIT/FAIL, only for a repo that pins Tools/*.ref
@@ -271,6 +278,14 @@ $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
 $phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
 $at = @($phases | ForEach-Object { [regex]::Match($cmd, "(?m)^\d+\. $([regex]::Escape($_))\b").Index })
 Check 'issue command: the phases are numbered steps, in order' ((@($at | Where-Object { $_ -gt 0 }).Count -eq $phases.Count) -and (($at | Sort-Object) -join ',') -eq ($at -join ',')) $true
+function Test-Order($t, [string[]]$parts) { $at = -1; foreach ($x in $parts) { $i = $t.IndexOf($x, [Math]::Max($at, 0), [StringComparison]::Ordinal); if ($i -lt 0 -or ($at -ge 0 -and $i -le $at)) { return $false }; $at = $i }; $true }
+$kind = { param($n) [regex]::Match($cmd, "(?m)^- ``$n``:.*$").Value }
+Check 'issue command: technical retries on sonnet, then opus, then invalid-plan' (Test-Order (& $kind 'technical') 'implementer', 'sonnet', 'different approach', 'two distinct failed attempts', 'opus', 'invalid-plan', 'any other agent', 'opus', 'invalid-plan') $true
+Check 'issue command: invalid-plan goes to step 4, then step 5 even on Light' (Test-Order (& $kind 'invalid-plan') 'step 4', 'step 5', 'Light included', 'before any further development') $true
+$ext = & $kind 'external'
+Check 'issue command: external comments, releases, checks the release, stops, never merges' ((Test-Order $ext 'gh issue comment N', 'No label, no merge, no question', 'cd', 'claim.ps1 -Issue N -Release', '#N RELEASED', 'stop') -and $ext -match 'BLOCKED: external: <what> \S+ unblocks when <condition>' -and $ext -notmatch 'gate\.ps1|-Merge|needs-human') $true
+Check 'issue command: step 5 keeps plan review for a revised plan on Light' ([regex]::Match($cmd, '(?m)^5\. Plan review.*$').Value.Contains('except for a plan revised after `invalid-plan`')) $true
+Check 'issue command: an open external blocker is checked before the claim' (Test-Order ([regex]::Match($cmd, '(?m)^1\. Claim.*$').Value) 'latest issue comment starts with `BLOCKED: external:`', 'If it holds', 'Unblocked:', 'does not hold', 'stop with no claim and no new work', 'claim.ps1 -Issue N') $true
 Check 'issue command: claims the issue and releases it' ($cmd -match 'claim\.ps1 -Issue' -and $cmd -match 'claim\.ps1 -Issue \S+ -Release') $true
 Check 'issue command: no nested session, no runner' ($cmd -match 'claude -p' -or $cmd -match 'run\.ps1 -') $false
 $called = @([regex]::Matches($cmd, 'subagent_type: ai-workflow:([\w-]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
