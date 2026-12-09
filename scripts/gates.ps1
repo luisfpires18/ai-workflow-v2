@@ -1,23 +1,19 @@
 # Script-enforced gates, dot-sourced by run.ps1 (uses its $Repo, $default, $TimeoutMin and functions).
-
 # Value under a "### Name" heading of an issue-form body ('' if absent or left empty).
 function Get-BodyField([string]$body, [string]$name) {
     $m = [regex]::Match($body, "(?im)^###\s*$name[^\r\n]*\r?\n+\s*([^\r\n#][^\r\n]*)")
     if ($m.Success -and $m.Groups[1].Value -notmatch '^_No response_') { $m.Groups[1].Value.Trim() } else { '' }
 }
-
 # Issue lint: without acceptance criteria nobody can tell when the issue is done.
 function Test-HasCriteria([string]$body) {
     ($body -match '(?m)^\s*[-*] \[[ xX]\]') -or [bool](Get-BodyField $body 'Acceptance criteria') -or
         ($body -match '(?im)^\**acceptance criteria\**:?\s*\r?\n+\s*\S')
 }
-
 # Counted from the issues themselves: the milestone's open_issues/closed_issues go stale when issues move.
 function Test-MilestoneDone([int]$number) {
     $states = @(gh issue list --state all --milestone $number --limit 1000 --json state -q '.[].state')
     ($states -contains 'CLOSED') -and ($states -notcontains 'OPEN')
 }
-
 # Checks gate: run the project's .ai/checks.sh on the PR branch. Returns '' on pass (or when the
 # project has no such file), else the failure text. A PR that edits the gate itself fails it,
 # because otherwise an agent could make its own checks pass by weakening them.
@@ -38,7 +34,6 @@ function Invoke-Checks([int]$issue, [string]$log) {
     if ($code -eq 0) { return '' }
     "Project checks (.ai/checks.sh) failed with exit code $code. Output tail:`n`n" + (Get-LogTail $log 4000)
 }
-
 # The visual gate. Returns @{ park; findings; by }, all empty when the PR needs no evidence. Posts what happened on the PR.
 function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$issueText, [string]$base, [int]$round, [switch]$Final) {
     if (-not (Test-VisualRequired $labels "$base-triage.log" (gh pr view $pr --json body | ConvertFrom-Json).body)) { return @{} }
@@ -60,7 +55,6 @@ function Invoke-VisualGate([int]$issue, [int]$pr, [string[]]$labels, [string]$is
     $v.by = (@($v.results | Where-Object { $_.verdict -eq 'accept' }) | ForEach-Object { "$($_.name) ($($_.model))" }) -join ', '
     $v
 }
-
 # Works an open PR until it is merged, left to the owner, or parked. Returns '' or the reason to park.
 function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [string]$issueText, [string]$base) {
     # Each review is the next round of the ladder (Get-Verdict). Major: a sub-issue, a fix, the next round, until accepted. Minor: one fix, no new review.
@@ -70,7 +64,6 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
     for ($round = 1; -not $stop -and -not $reason; $round++) {
         $sub = 0; $head = gh pr view $pr --json headRefOid -q .headRefOid   # what this round checks and reviews; only it may merge
         $findings = Invoke-Checks $issue "$base-checks$round.log"
-
         # CI, if the repo has any.
         if (-not $findings) {
             Start-Sleep -Seconds 20
@@ -80,7 +73,6 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             if ($code -ne 0 -and $ci -notmatch 'no checks reported') { $findings = "CI checks failed:`n$ci" }
             Say "CI DONE: $(if ($findings) { 'FAILED' } else { 'PASSED' })"
         }
-
         if ($findings) {
             if (++$fails -gt $tier.fix) { $reason = "PR #$pr still failed its checks or CI after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
         } elseif ($review) {
@@ -95,7 +87,6 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
                 gh pr comment $pr --body-file (Save-Body "Minor findings from ${reviewer}:`n`n$open") | Out-Null
             }
         }
-
         if (-not $findings) {   # last, so it judges the head that would be merged
             $v = Invoke-VisualGate $issue $pr $info.labelNames $issueText $base $round -Final:$final
             if ($v.park -and $final) { $reason = $v.park; break }
@@ -119,7 +110,6 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $info, $tier, [string]$model, [str
             Say "#$issue MERGED."
             break
         }
-
         $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 2) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
         if ($sub) { gh issue close $sub --comment "Fixed on PR #$pr." | Out-Null }
         $stop = (Get-Issue $issue).labelNames -contains 'needs-human'
