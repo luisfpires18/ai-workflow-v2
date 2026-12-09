@@ -148,16 +148,16 @@ $null = Invoke-Claim $A 31 '-Release'
 # the holder dies: another claim takes over and kills the orphan agent; another session may release what a dead holder left
 $null = Invoke-Claim $A 33; $hp = Get-Holder 33; $wt33 = Get-GitDir "$source-issue-33"
 $ping = Start-Process ping '-n 300 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content "$wt33\runner-agent.pid" $ping.Id
-taskkill /F /PID $hp | Out-Null; $null = (Get-Process -Id $hp -EA 0).WaitForExit(5000)
+taskkill /F /PID $hp | Out-Null; Wait-Process -Id $hp -Timeout 5 -EA 0
 $r = Invoke-Claim $A 33
 Check 'claim: a dead holder is taken over and its agent killed' "$($r -match 'TOOK OVER THE LOCK OF DEAD SESSION')|$($r -match 'KILLED THE AGENT')|$($ping.WaitForExit(5000))|$($r -match "WORKTREE: $([regex]::Escape("$source-issue-33"))")" 'True|True|True|True'
-$hp = Get-Holder 33; Set-Content "$source-issue-33\dead.txt" 'x'; taskkill /F /PID $hp | Out-Null; $null = (Get-Process -Id $hp -EA 0).WaitForExit(5000)
+$hp = Get-Holder 33; Set-Content "$source-issue-33\dead.txt" 'x'; taskkill /F /PID $hp | Out-Null; Wait-Process -Id $hp -Timeout 5 -EA 0
 $r = Invoke-Claim $B 33 '-Release'
 Check 'release: after a dead holder, any session recovers it' "$($r -match '#33 RELEASED')|$(Test-Path "$source-issue-33")|$(G $source 'show issue-33:dead.txt')|$(Test-Free 33)" 'True|False|x|True'
 # the session dies: its holder commits, frees the lock and stops the agent chain
 $null = Invoke-Claim $A 34; $hp = Get-Holder 34; Set-Content "$source-issue-34\s.txt" 'x'; $g34 = Get-GitDir "$source-issue-34"
 $ping = Start-Process ping '-n 300 127.0.0.1' -PassThru -WindowStyle Hidden; Set-Content "$g34\runner-launcher.pid" $ping.Id
-taskkill /F /T /PID $A.Proc.Id | Out-Null; $gone = (Get-Process -Id $hp -EA 0).WaitForExit(15000)
+taskkill /F /T /PID $A.Proc.Id | Out-Null; Wait-Process -Id $hp -Timeout 15 -EA 0; $gone = -not (Get-Process -Id $hp -EA 0)
 Check 'session death: holder exits, leftover on the branch, folder gone, lock free, launcher stopped' "$gone|$(Test-Path "$source-issue-34")|$(G $source 'show issue-34:s.txt')|$(Test-Free 34)|$($ping.WaitForExit(5000))" 'True|False|x|True|True'
 $A = New-Session
 # a launcher of another folder kind is left alone; the owner's own lock is never signalled
