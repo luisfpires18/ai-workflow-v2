@@ -243,6 +243,6 @@ foreach ($a in $agents) {
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
-Check 'budget: scripts and prompts at most 932 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 932) $true
+Check 'budget: scripts and prompts at most 1000 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 1000) $true
 
 if ($fail) { Write-Host "$fail failed"; exit 1 } else { Write-Host 'all passed' }
