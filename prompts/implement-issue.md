@@ -16,7 +16,7 @@ Guidance:
 - Split a file that has two jobs.
 - Verify the way a user would, not only with unit tests, and say how.
 - If the repo has `.ai/checks.sh`, the runner runs it on your PR; run it yourself first. Do not edit it.
-- If the repo pins tool packages (`Tools/*.ref`), do asset, image and audio work through those CLIs.
+- If the repo pins tool packages (`Tools/*.ref`), do asset, image and audio work through those CLIs: read each module's `API.md`, not its source, and quote the CLI's `PASS`, `WAIT` or `FAIL` lines in the PR as test evidence (`WAIT` is not a pass).
 - A criterion about something to see or hear (UI, gameplay, animation, movement, asset, audio) needs real evidence, or the issue is parked. After your last commit, capture it with the project's tools and list it in the PR body under `## Evidence`: a line `Head: <commit sha>`, then one line each `- <ref> | <criterion> | <visual|audio|timing> | <seconds that show it, e.g. 0.4-0.9; needed for video over 2.5 s>`. `<ref>`: a file the PR adds, a GitHub release asset URL, a file under `.evidence/issue-{{ISSUE}}/` (do not commit captures made only for review), or `check:<test name>` that the checks or CI output reports as passed. A `visual` item needs a file, never `check:`. Audio, timing and smoothness need a `check:` test: recordings and frames do not prove them.
 
 {{RULES}}
