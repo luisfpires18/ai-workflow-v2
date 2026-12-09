@@ -188,6 +188,38 @@ $null = python (Join-Path $root 'hooks\project_plugins.py')
 $env:PATH = $oldPath; Remove-Item Env:CLAUDE_PROJECT_DIR
 Check 'project plugins: updates what it has, adds the marketplace, installs only what is enabled' ((Get-Content "$pp\calls.log" | ForEach-Object { $_.Trim() }) -join '|') 'plugin list --json|plugin update c@m --scope project|plugin marketplace list --json|plugin marketplace add o/r|plugin install a@m --scope project'
 
+# --- agents: the 8 role agents of the plugin ---
+# name, model, end of description, ends with a verdict (named in rules.md)
+$agents = @(
+    @('investigator', 'sonnet', 'Models: Light haiku, Default sonnet, Deep opus, Complex fable. Advisors: Neon (Complex).', $false),
+    @('planner', 'opus', 'Models: Light sonnet, Default opus, Deep fable. Advisors: Neon (Light, Default), Astra (Deep).', $false),
+    @('plan-reviewer', 'opus', 'Models: opus. Advisors: Terra, Neon (Default); Sol, Astra (Deep).', $true),
+    @('implementer', 'sonnet', 'Models: sonnet; escalation opus takes over a blocked task.', $false),
+    @('code-reviewer', 'opus', 'Models: opus. Advisors: Terra, Neon (Default); Sol, Astra (Deep).', $true),
+    @('runtime-tester', 'sonnet', 'Models: sonnet.', $true),
+    @('functional-tester', 'sonnet', 'Models: sonnet. Advisors: Sol, Neon.', $true),
+    @('visual-tester', 'opus', 'Models: opus. Advisors: Sol, Neon.', $true)
+)
+$rules = Get-Content (Join-Path $root 'prompts\rules.md')
+$vl = @($rules -cmatch 'VERDICT:')
+Check 'agents: agents/ holds exactly the 8 files' ((Get-ChildItem (Join-Path $root 'agents') -File | ForEach-Object Name | Sort-Object) -join ',') (($agents | ForEach-Object { "$($_[0]).md" } | Sort-Object) -join ',')
+Check 'agents: rules.md has one verdict line, naming the agents that end with it' "$($vl.Count)|$(([regex]::Match($vl[0], '^- The (.+) agents end').Groups[1].Value -split ', | and ' | Sort-Object) -join ',')" "1|$((($agents | Where-Object { $_[3] } | ForEach-Object { $_[0] }) | Sort-Object) -join ',')"
+Check 'agents: the verdict lines are exactly the two literals' (([regex]::Matches($vl[0], '`(VERDICT: [^`]+)`') | ForEach-Object { $_.Groups[1].Value }) -join '|') 'VERDICT: ACCEPTED|VERDICT: NEED CHANGES'
+Check 'agents: the verdict pattern takes both and nothing near them' (@('VERDICT: ACCEPTED', 'VERDICT: NEED CHANGES') -cmatch '^VERDICT: (ACCEPTED|NEED CHANGES)$').Count 2
+Check 'agents: the verdict pattern refuses a variant' (@('VERDICT: accept', 'VERDICT: NEED', 'VERDICT: ACCEPTED.') -cmatch '^VERDICT: (ACCEPTED|NEED CHANGES)$').Count 0
+$advisorNames = 'Neon|Terra|Astra|Sol'
+Check 'agents: advisor notes are in rules.md and in no agent' ((@($rules -cmatch 'advisor notes').Count), (@(Get-ChildItem (Join-Path $root 'agents') -File | Select-String -SimpleMatch 'advisor notes').Count) -join '|') '1|0'
+foreach ($a in $agents) {
+    $n = $a[0]; $text = Get-Content -Raw (Join-Path $root "agents\$n.md")
+    $fm = if ($text -match '(?s)^---\r?\n(.*?)\r?\n---\r?\n') { $Matches[1] } else { '' }
+    $desc = [regex]::Match($fm, '(?m)^description: (.+)$').Groups[1].Value
+    Check "agents: $n name and model" ("$([regex]::Match($fm, '(?m)^name: (.+)$').Groups[1].Value)|$([regex]::Match($fm, '(?m)^model: (.+)$').Groups[1].Value)") "$n|$($a[1])"
+    Check "agents: $n description ends as the diagram says" ($desc.EndsWith($a[2], [StringComparison]::Ordinal) -and ($desc -cnotmatch "Models: [^.]*\b($advisorNames)\b")) $true
+    Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
+    Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
+    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:')) 0
+}
+
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
