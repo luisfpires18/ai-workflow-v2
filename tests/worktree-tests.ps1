@@ -1,0 +1,126 @@
+# Worktrees, locks and resume against a throwaway local repo: no GitHub, no agents. Dot-sourced by run-tests.ps1 (uses Check, $scripts).
+. (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1'); . (Join-Path $scripts 'evidence.ps1'); . (Join-Path $scripts 'worktree.ps1')
+$wt = Join-Path $env:TEMP "wf-wt-$PID"; $logDir = "$wt\logs"; $source = "$wt\w$PID"; $default = 'master'; $Repo = ''
+New-Item -ItemType Directory -Force $logDir | Out-Null
+cmd /c "git init -q --bare -b master `"$wt\origin.git`" 2>nul & git clone -q `"$wt\origin.git`" `"$source`" 2>nul"
+cmd /c "cd /d `"$source`" & git config user.name t & git config user.email t@t & git commit -q --allow-empty -m base 2>nul & git push -q -u origin master 2>nul"
+function G([string]$dir, [string]$cmd) { cmd /c "git -C `"$dir`" $cmd 2>nul" }
+function Start-Holder([string]$body, [string]$ready) {   # a second PowerShell that takes locks and stays alive; returns its process once $ready exists
+    $f = "$wt\holder-$([guid]::NewGuid().ToString('N')).ps1"
+    Set-Content $f ". '$scripts\lib.ps1'; . '$scripts\gates.ps1'; . '$scripts\worktree.ps1'; `$source = '$source'; `$default = 'master'; `$logDir = '$logDir'`n$body`nSet-Content '$ready' 1; Start-Sleep 120"
+    $p = Start-Process powershell "-NoProfile -ExecutionPolicy Bypass -File `"$f`"" -PassThru -WindowStyle Hidden
+    for ($i = 0; $i -lt 300 -and -not (Test-Path $ready); $i++) { Start-Sleep -Milliseconds 100 }
+    $p
+}
+Push-Location $source
+
+# --- lock contention and stale lock ---
+$a = Lock-Work 'issue-5'; $b = Lock-Work 'issue-5'; $c = Lock-Work 'issue-6'
+Check 'lock: a second holder of the same issue is refused' "$($null -eq $b)" 'True'
+Check 'lock: another issue is free' "$($null -ne $c)" 'True'
+Unlock-Work $a; Unlock-Work $c
+$a = Lock-Work 'issue-5'
+Check 'lock: released cleanly, it opens again without a takeover message' "$($null -ne $a)" 'True'
+Unlock-Work $a
+$h = Start-Holder "`$l = Lock-Work 'issue-7'" "$wt\ready7"
+Check 'lock: held by another process, refused' "$($null -eq (Lock-Work 'issue-7'))" 'True'
+taskkill /F /T /PID $h.Id | Out-Null; $h.WaitForExit()
+$out = Lock-Work 'issue-7' 6>&1
+Check 'lock: a dead session''s lock is taken over, naming its pid' ((@($out | Where-Object { $_ -is [string] -or $_ -is [Management.Automation.InformationRecord] }) -join ' ') -match "TOOK OVER THE LOCK OF DEAD SESSION $($h.Id)") $true
+Check 'lock: and the lock is held again' "$($null -eq (Lock-Work 'issue-7'))" 'True'
+Unlock-Work ($out | Where-Object { $_ -is [IO.FileStream] })
+
+# --- a new issue starts on its own branch, an interrupted one continues ---
+$lock = Lock-Work 'issue-13'
+Check 'enter: a new issue' (Enter-Worktree 'issue-13') ''
+Check 'enter: in its own folder, on its own branch, from the default branch' "$((Get-Location).Path -eq "$source-issue-13")|$(git symbolic-ref --short HEAD)|$(git rev-parse HEAD)" "True|issue-13|$(G $source 'rev-parse origin/master')"
+Check 'enter: no upstream yet' "$(G "$source-issue-13" 'rev-parse --abbrev-ref issue-13@{u}')" ''
+Set-Content g.txt 'work'; $stashes = @(G $source 'stash list').Count
+Pop-Location   # the session dies here: no Exit-Worktree
+Check 'resume: enter again' (Enter-Worktree 'issue-13') ''
+Check 'resume: the leftover is committed to the issue branch and the file is there' "$(git symbolic-ref --short HEAD)|$(git log -1 --format=%s)|$(Test-Path g.txt)|$(@(G $source 'stash list').Count)" "issue-13|runner: leftover of an interrupted session|True|$stashes"
+Exit-Worktree $lock
+Check 'exit: the folder is gone, the work is on the branch, back in the owner folder' "$(Test-Path "$source-issue-13")|$(G $source 'log -1 --format=%s issue-13')|$((Get-Location).Path -eq $source)" 'False|runner: leftover of an interrupted session|True'
+Check 'exit: the lock is released' "$($null -ne ($l = Lock-Work 'issue-13'))" 'True'; Unlock-Work $l
+Check 'resume: the branch is pushed work-in-progress source for a later run' (Enter-Worktree 'issue-13') ''
+$lock = Lock-Work 'issue-13'; Exit-Worktree $lock
+
+# --- a leftover that cannot be committed parks the issue and keeps the folder ---
+Check 'enter: another issue' (Enter-Worktree 'issue-12') ''
+Set-Content g.txt 'work'; Pop-Location
+New-Item -ItemType Directory "$wt\hooks" | Out-Null; [IO.File]::WriteAllText("$wt\hooks\pre-commit", "#!/bin/sh`nexit 1`n"); G $source "config core.hooksPath `"$($wt -replace '\\','/')/hooks`""
+Check 'resume: leftover not saved is a park reason' ((Enter-Worktree 'issue-12') -match 'LEFTOVER NOT SAVED') $true
+$lock = Lock-Work 'issue-12'; Exit-Worktree $lock
+Check 'exit: the folder with the unsaved file is kept' "$(Test-Path "$source-issue-12\g.txt")" 'True'
+G $source 'config --unset core.hooksPath'
+Check 'resume: without the hook it is committed' "$(Enter-Worktree 'issue-12')|$(git log -1 --format=%s)" '|runner: leftover of an interrupted session'
+$lock = Lock-Work 'issue-12'; Exit-Worktree $lock
+
+# --- a milestone close-out stays detached and keeps dirty work ---
+Check 'enter: a milestone' (Enter-Worktree 'milestone-1') ''
+Check 'enter: detached' "$(git symbolic-ref -q --short HEAD)" ''
+Set-Content m.txt 'x'; $lock = Lock-Work 'milestone-1'; Exit-Worktree $lock
+Check 'exit: dirty detached folder is kept' "$(Test-Path "$source-milestone-1\m.txt")" 'True'
+
+# --- Exit before Enter leaves the owner's folder alone ---
+G $source 'checkout -q -b issue-20'; Set-Content "$source\u.txt" 'mine'; $head = G $source 'rev-parse HEAD'
+$lock = Lock-Work 'issue-20'; Exit-Worktree $lock
+Check 'exit before enter: owner folder, branch and file untouched, lock released' "$((Get-Location).Path -eq $source)|$(G $source 'rev-parse --abbrev-ref HEAD')|$(Test-Path "$source\u.txt")|$(G $source 'rev-parse HEAD')|$($null -ne ($l = Lock-Work 'issue-20'))" "True|issue-20|True|$head|True"; Unlock-Work $l
+Remove-Item "$source\u.txt"; G $source 'checkout -q master'
+G $source 'checkout -q issue-20'
+$lock = Lock-Work 'issue-20'; $why = Enter-Worktree 'issue-20'; Exit-Worktree $lock
+Check 'enter: a branch checked out in the owner folder parks the issue' ($why -match 'cannot be checked out') $true
+G $source 'checkout -q master'
+
+# --- an orphan agent of a dead session is killed ---
+$h = Start-Holder "`$l = Lock-Work 'issue-15'; if (-not (Enter-Worktree 'issue-15')) { Invoke-Agent 'ping -n 120 127.0.0.1' '' '$wt\ping.log' 600 `$Repo 'x' }" "$wt\ready15"
+for ($i = 0; $i -lt 100 -and -not (Test-Path "$source\.git\worktrees\*\runner-agent.pid"); $i++) { Start-Sleep -Milliseconds 100 }
+$pidFile = @(Get-Item "$source\.git\worktrees\*\runner-agent.pid")[0]
+$ping = Get-Process -Id ([int](Get-Content $pidFile))
+taskkill /F /PID $h.Id | Out-Null; $h.WaitForExit()   # the runner only: its agent lives on
+Check 'orphan: the agent outlives its dead runner' "$(-not $ping.HasExited)" 'True'
+$lock = Lock-Work 'issue-15'; $out = Enter-Worktree 'issue-15' 6>&1
+Check 'orphan: the next session kills it and removes its pid file' "$([bool](@($out) -match 'KILLED THE AGENT'))|$($ping.WaitForExit(5000))|$(Test-Path $pidFile)" 'True|True|False'
+Exit-Worktree $lock
+$null = Invoke-Agent 'cmd /c echo hi' '' "$wt\hi.log" 30 $source
+Check 'agent: a finished agent leaves no pid file' "$(Test-Path "$source\.git\runner-agent.pid")" 'False'
+$ps = [PowerShell]::Create(); $null = $ps.AddScript(". '$scripts\lib.ps1'; Invoke-Agent 'ping -n 120 127.0.0.1' '' '$wt\ping2.log' 600 '$source' 'x'")
+$async = $ps.BeginInvoke()
+for ($i = 0; $i -lt 100 -and -not (Test-Path "$source\.git\runner-agent.pid"); $i++) { Start-Sleep -Milliseconds 100 }
+$ping = Get-Process -Id ([int](Get-Content "$source\.git\runner-agent.pid")); $ps.Stop(); $ps.Dispose()
+Check 'agent: Ctrl+C kills the agent and removes the pid file' "$($ping.WaitForExit(5000))|$(Test-Path "$source\.git\runner-agent.pid")" 'True|False'
+
+# --- a whole run refuses an issue another session holds, and changes nothing on GitHub ---
+New-Item -ItemType Directory "$wt\bin" | Out-Null
+Set-Content "$wt\bin\gh.cmd" "@echo off`r`necho %* >> `"$wt\gh.log`"`r`nif `"%1 %2`"==`"repo view`" echo master"
+$h = Start-Holder "`$l = Lock-Work 'issue-17'" "$wt\ready17"; $oldPath = $env:PATH; $env:PATH = "$wt\bin;$env:PATH"
+$out = powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'run.ps1') -Repo $source -Issue 17 2>&1 | Out-String
+$env:PATH = $oldPath; taskkill /F /T /PID $h.Id | Out-Null
+Check 'run: an issue held by another session is skipped, exit 0, only the default branch was asked of GitHub' "$($out -match 'RUNNING IN ANOTHER SESSION')|$LASTEXITCODE|$(((Get-Content "$wt\gh.log") -join ';').Trim())" 'True|0|repo view --json defaultBranchRef -q .defaultBranchRef.name'
+Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA "ai-workflow\logs\w$PID") -ErrorAction SilentlyContinue
+
+# --- Invoke-Issue and Invoke-Closeouts recheck under the lock ---
+$wast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts 'run.ps1'), [ref]$null, [ref]$null)
+foreach ($fn in 'Invoke-Issue', 'Invoke-Closeouts') { Invoke-Expression ($wast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $fn }, $true).Extent.Text) }
+$global:runs = 0; $global:calls = @(); $global:info = $null
+function Get-Issue { $global:info }; function Invoke-Claude { $global:runs++ }; function gh { $global:calls += "$args" }; function Park { $global:calls += 'park' }
+$Only = 0; $closeouts = @{}; $CloseoutRounds = 3; $Milestone = ''
+$global:info = [pscustomobject]@{ state = 'CLOSED' }; $lock = Lock-Work 'issue-40'; Invoke-Issue 40 $lock
+Check 'recheck: closed issue: no session, nothing changed on GitHub, lock released' "$global:runs|$($global:calls.Count)|$($null -ne ($l = Lock-Work 'issue-40'))" '0|0|True'; Unlock-Work $l
+$global:done = $false; $global:report = ''
+function gh { if ("$args" -match '^api') { '[{"number":1,"title":"M1"}]' } elseif ("$args" -match '^issue list') { $global:report } }
+function Test-MilestoneDone { $global:done }; function Enter-Worktree { '' }
+$global:runs = 0; $held = Lock-Work 'milestone-1'; $global:done = $true; Invoke-Closeouts; Unlock-Work $held
+Check 'close-out: held by another session, no run' $global:runs 0
+$global:done = $false; Invoke-Closeouts
+Check 'close-out: not done any more under the lock, no run' $global:runs 0
+$global:done = $true; $global:report = 'Milestone report: M1'; Invoke-Closeouts
+Check 'close-out: report already filed under the lock, no run' $global:runs 0
+$global:report = ''; Invoke-Closeouts
+Check 'close-out: done, no report: one run' $global:runs 1
+Remove-Item function:gh, function:Get-Issue, function:Invoke-Claude, function:Park, function:Test-MilestoneDone, function:Enter-Worktree
+
+Pop-Location
+Get-ChildItem $wt -Directory | Where-Object Name -like "w$PID-*" | ForEach-Object { G $source "worktree remove --force `"$($_.FullName)`"" }
+Remove-Item -Recurse -Force $wt -ErrorAction SilentlyContinue
+$Repo = ''

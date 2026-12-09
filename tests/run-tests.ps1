@@ -179,7 +179,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'gate.ps1', 'agent.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'gate.ps1', 'agent.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }
@@ -210,6 +210,9 @@ Check 'plan phase: a planner that asks a human parks the issue' ([bool](Invoke-P
 Remove-Item "$pb-plan1.log"
 function gh { $global:calls += "$args" }; $global:calls = @()
 Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
+
+# --- worktrees, locks, resume ---
+. (Join-Path $PSScriptRoot 'worktree-tests.ps1')
 
 # --- PR loop and visual gate ---
 . (Join-Path $PSScriptRoot 'visual-tests.ps1')

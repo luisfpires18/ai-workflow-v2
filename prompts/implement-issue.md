@@ -7,7 +7,7 @@ Done when:
 - the PR body has `Closes #{{ISSUE}}`, what changed, how you verified it, and each decision you took with its reason (use the repo's pull request template if it has one);
 - the project's tests, lint and build pass, and new logic has a test.
 
-Context: `gh issue view {{ISSUE}} --comments`, the milestone description, the repo's CLAUDE.md or README. You start on the latest commit of the default branch.
+Context: `gh issue view {{ISSUE}} --comments`, the milestone description, the repo's CLAUDE.md or README. You start on branch `issue-{{ISSUE}}`, which holds an earlier run's work if it left any.
 
 Guidance:
 - Prefer the repo's existing code and conventions over new ones.

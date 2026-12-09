@@ -37,8 +37,9 @@ Enforced by the script, not by prose:
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
 - The runner never closes a milestone.
 - `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on failing checks or CI, or stale evidence. Last line `GATE: passed|merged|failed|timeout|evidence`.
-- The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
-- Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
+- The runner never works in your folder. Each issue gets its own git worktree beside it, `<repo>-issue-<N>` (a milestone check, `<repo>-milestone-<N>`), on the branch `issue-<N>`, and is removed when the issue is done. Your branch and your uncommitted changes are not touched.
+- One lock per issue lives in the repo's git folder, held as long as its session lives. A second session on the same issue, or on a milestone check, skips it (`RUNNING IN ANOTHER SESSION`, a result, not a failure; exit 0 with `-Issue`). The lock of a dead session is taken over, and the agent it left running is killed first.
+- Leftover work of an interrupted session is committed to its issue branch, never deleted; a re-run continues from that branch and its PR. A folder that holds work that could not be committed is kept, and the issue parks.
 
 Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
 
@@ -54,7 +55,7 @@ Head: <commit sha of the capture>
 - <ref> | <criterion> | <visual|audio|timing> | <seconds, e.g. 0.4-0.9, 2.0-2.5>
 ```
 
-- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the runner worktree (never committed), or `check:<test name>` (`audio` and `timing` only: a `visual` item needs an image or video).
+- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the issue's worktree (never committed), or `check:<test name>` (`audio` and `timing` only: a `visual` item needs an image or video).
 - The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence **parks** the issue. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
 - Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
 - `audio` and `timing` (smoothness too) are never judged from frames. They need `check:<name>`: a line of this round's `.ai/checks.sh` or CI run log must report that test as passed (`ok`, `PASS`, a tick), and the reviewer must confirm the test asserts the property. Otherwise the issue parks.
