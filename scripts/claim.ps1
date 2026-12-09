@@ -7,7 +7,7 @@ function Get-Id($p) { $x = Get-Process -Id ($p -replace '@.*') -EA 0; if ($x) { 
 function Get-Session { $w = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"; while ($w) { if ($w.Name -eq 'claude.exe') { return Get-Id $w.ProcessId }; $n = Get-CimInstance Win32_Process -Filter "ProcessId=$($w.ParentProcessId)"; $w = if ($n -and $n.CreationDate -le $w.CreationDate) { $n } } }
 function Close-Claim($lock) {   # in the worktree: stop what runs there, commit to the issue branch only, free the lock
     $g = Get-GitDir $Repo; Remove-Item "$g\runner-claim", "$g\runner-release" -EA 0; Stop-Orphan 'runner-launcher.pid'; Stop-Orphan; $b = "$(git symbolic-ref -q --short HEAD)"
-    if ($b -ne $key) { Say "WORKTREE KEPT, IT IS ON '$b', NOT ${key}: $Repo"; Pop-Location; $script:Repo = '' }; Exit-Worktree $lock; if (-not (Test-Path $dir)) { Say "#$Issue RELEASED" } }
+    if ($b -ne $key -and ($b -or -not (git branch -r --contains HEAD))) { Say "WORKTREE KEPT, IT IS ON '$b', NOT ${key}: $Repo"; Pop-Location; $script:Repo = '' }; Exit-Worktree $lock; if (-not (Test-Path $dir)) { Say "#$Issue RELEASED" } }
 function Wait-Claim($h, $log, $sec) {   # 0 once the holder printed WORKTREE:, else its exit code; past $sec the holder is killed
     for ($t = 0; $t -lt $sec * 2; $t++) { $up = (Get-Content $log -EA 0) -match '^WORKTREE: '; if ($up -or $h.HasExited) { Get-Content $log | Write-Host; if ($up) { return 0 } else { return $h.ExitCode } }; Start-Sleep -Milliseconds 500 }
     taskkill /T /F /PID $h.Id | Out-Null; $h.WaitForExit(); Say "#${Issue}: CLAIM TIMED OUT, NOTHING HELD"; 1 }
