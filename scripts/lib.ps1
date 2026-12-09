@@ -1,15 +1,13 @@
 # Helpers for run.ps1. Works on Windows PowerShell 5.1.
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 function Save-Body([string]$text) { $file = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($file, $text); $file }   # for gh --body-file: quotes in findings break a command-line argument
+function Get-GitDir($d) { $g = Join-Path $d '.git'; if (Test-Path $g -PathType Leaf) { $g = [IO.Path]::Combine($d, ((Get-Content $g -First 1) -replace '^gitdir: ')) }; $g }   # a worktree: .git is a file naming the real folder
 # Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log.
 # Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
 # $Doing announces the step, "SONNET IS PLANNING...": Claude by its model, codex and agy by name, anything else as RUNNER.
 function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir, [string]$Doing = '') {
-    if ($Doing) {
-        $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }
-        Say "$($who.ToUpper()) IS $Doing..."
-    }
-    $git = Join-Path $WorkDir '.git'; if (Test-Path $git -PathType Leaf) { $git = [IO.Path]::Combine($WorkDir, ((Get-Content $git -First 1) -replace '^gitdir: ')) }   # a worktree: .git is a file naming the real folder
+    if ($Doing) { $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }; Say "$($who.ToUpper()) IS $Doing..." }
+    $git = Get-GitDir $WorkDir
     $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }; $pidFile = Join-Path $git 'runner-agent.pid'   # tools append progress lines while it exists; a session that already has the file keeps it
     $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
