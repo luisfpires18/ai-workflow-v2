@@ -40,7 +40,7 @@ Enforced by the script, not by prose:
 - The runner never works in your folder. It creates a git worktree beside it, at `<repo>-runner`, works there, and removes it when the run ends. Your branch and your uncommitted changes are not touched.
 - Leftover work of an interrupted session is committed to its issue branch before the worktree is removed, never deleted.
 
-Every agent also gets [prompts/rules.md](prompts/rules.md). Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `RISK:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Visual evidence
 

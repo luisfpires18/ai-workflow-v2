@@ -160,6 +160,9 @@ $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')) + (Get-Content -Raw (Join-Path $scripts 'gates.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 Check 'the plan prompt asks for evidence' ([bool]((Get-Content -Raw (Join-Path $root 'prompts\plan.md')) -match 'the evidence that proves it')) $true
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
+$p = Get-Prompt 'plan' @{ FINDINGS = 'F-MARK'; BRIEF = 'B-MARK' }
+Check 'runner prompts: rules, then RESULT, then findings and brief' (@('Do not merge', 'RESULT: done', 'F-MARK', 'B-MARK' | ForEach-Object { $p.IndexOf($_) }) -join ',' -match '^(\d+),(\d+),(\d+),(\d+)$' -and [int]$Matches[1] -lt [int]$Matches[2] -and [int]$Matches[2] -lt [int]$Matches[3] -and [int]$Matches[3] -lt [int]$Matches[4]) $true
+Check 'runner prompts: rule 5 still sends a question to the issue' ($p.Contains('comment the exact question on the issue, add the label `needs-human`, and stop.')) $true
 
 # --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
 . (Join-Path $scripts 'review.ps1')

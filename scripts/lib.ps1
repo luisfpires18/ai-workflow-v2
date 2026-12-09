@@ -1,5 +1,4 @@
 # Helpers for run.ps1. Works on Windows PowerShell 5.1.
-
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 function Save-Body([string]$text) { $file = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($file, $text); $file }   # for gh --body-file: quotes in findings break a command-line argument
 
@@ -60,7 +59,7 @@ function Limit-Diff([string]$diff, [int]$Max = 200000) {
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
 function Get-Prompt([string]$name, [hashtable]$vars) {
     $t = Get-Content -Raw (Join-Path $root "prompts\$name.md")
-    $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')))
+    $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')) + "- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it.`n")
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }
