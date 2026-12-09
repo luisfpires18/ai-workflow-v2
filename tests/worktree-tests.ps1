@@ -172,6 +172,10 @@ Check 'release: uncommitted work keeps the folder and says so' "$($r -match 'WOR
 $null = Invoke-Claim $A 42; G "$source-issue-42" 'checkout -q -b issue-43'; Set-Content "$source-issue-42\x.txt" 'x'; $b43 = G $source 'rev-parse issue-43'
 $r = Invoke-Claim $A 42 '-Release'
 Check 'release: on another branch the folder is kept and nothing is committed' "$($r -match "WORKTREE KEPT, IT IS ON 'issue-43', NOT issue-42")|$(Test-Path "$source-issue-42\x.txt")|$(G $source 'rev-parse issue-43')|$(Test-Free 42)" "True|True|$b43|True"
+# after the merge the gate leaves the folder detached at the default branch: nothing is lost, so release removes it
+$null = Invoke-Claim $A 45; G "$source-issue-45" 'checkout -q --detach origin/master'
+$r = Invoke-Claim $A 45 '-Release'
+Check 'release: detached at the default branch, the folder is removed' "$($r -match '#45 RELEASED')|$(Test-Path "$source-issue-45")|$(Test-Free 45)" 'True|False|True'
 $r = Invoke-Claim $A 42
 Check 'claim: a dirty folder on another branch is not claimed' "$($r -match "DIRTY ON 'issue-43'")|$($r -match '\|1\s*$')|$(G $source 'rev-parse issue-43')|$(Test-Free 42)" "True|True|$b43|True"
 # a claim that never prints WORKTREE: is killed and holds nothing
