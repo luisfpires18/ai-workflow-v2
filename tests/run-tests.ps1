@@ -97,6 +97,14 @@ Remove-Item $ev -Recurse -Force
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later
 Remove-Item $log
+# the kill takes the whole tree: a grandchild that would write "late" after 9 s must not
+$tk = Join-Path $env:TEMP "wf-tree-$PID"; New-Item -ItemType Directory $tk | Out-Null
+function Child([int]$sleep) { Remove-Item "$tk\*" -ErrorAction SilentlyContinue; "powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("sc '$tk\started' 1; Start-Sleep $sleep; sc '$tk\late' 1")) }
+Check 'tree kill control: a child that finishes in time leaves its late file' "$(Invoke-Agent (Child 1) '' $log 60 $env:TEMP)|$(Test-Path "$tk\late")" '0|True'
+$t0 = Get-Date; $code = Invoke-Agent (Child 9) '' $log 1 $env:TEMP
+while (((Get-Date) - $t0).TotalSeconds -lt 14) { Start-Sleep 1 }
+Check 'timeout kills the grandchildren too' "$code|$(Test-Path "$tk\started")|$(Test-Path "$tk\late")" '-1|True|False'
+Remove-Item $tk -Recurse -Force; Remove-Item $log -ErrorAction SilentlyContinue
 
 # --- hooks/file_size.py ---
 $hook = Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\file_size.py'
@@ -171,7 +179,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'gate.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'gate.ps1', 'agent.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }

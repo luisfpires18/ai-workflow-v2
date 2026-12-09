@@ -20,7 +20,7 @@ function Ask-Image([string]$who, [string]$question, [string[]]$files) {
     $log = "$Repo.log"
     if ($who -eq 'claude') {
         Save-Answer (Invoke-Agent "claude -p --safe-mode --strict-mcp-config --tools Read,Grep,Glob --model opus --add-dir `"$Repo`"" "$question Files in ${Repo}: $($files -join ', ')" $log 300 $Repo) $log
-    } else { Invoke-Reader $who "$question Files in ${Repo}: $($files -join ', ')" $log '' $Repo $files }
+    } else { $null = Invoke-Reader $who "$question Files in ${Repo}: $($files -join ', ')" $log '' $Repo $files }
     $log
 }
 
