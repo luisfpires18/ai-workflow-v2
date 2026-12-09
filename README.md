@@ -104,6 +104,8 @@ From a Claude Code session in the target repo, with the plugin installed: `/ai-w
 - A session that dies or hits a usage limit is started again after 15 minutes. Run `/ai-workflow:run` again after an interruption: it continues each branch. An issue with a merged `issue-N` PR is closed, never redone, so file a new issue instead of reopening one.
 - Finished milestones get the close-out (`run.ps1 -MaxIssues 0`).
 
+`/ai-workflow:check` audits the repository with your `code-audit` skill (it fails without it) and the investigator agent, on a copy, and files the cleanup plan as a `Cleanup plan:` issue; it changes no file. `/ai-workflow:cleanup [N]` carries that plan out in the issue's worktree: it runs the tests before and after, tests every step, reverts one that breaks them, and merges the rest through `gate.ps1`.
+
 One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`. `-Size` overrides the issue's size for that run; risk always comes from the issue.
 
 Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
@@ -114,7 +116,7 @@ A Claude session gets one read-only answer from other agents with `powershell -F
 
 ## Plugin and hooks
 
-The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run` and `/ai-workflow:issue` commands and three hooks, which exist only where the plugin is enabled:
+The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run`, `issue`, `check` and `cleanup` commands and three hooks, which exist only where the plugin is enabled:
 
 | Hook | Event | What it does |
 |---|---|---|
