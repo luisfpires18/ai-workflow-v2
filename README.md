@@ -95,7 +95,7 @@ Needs `gh` (logged in), `git`, `claude`, and `ffmpeg` for visual evidence. Optio
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
 ```
 
-From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues), or `/ai-workflow:issue 324` for one issue (optional second argument forces the size). The session only launches the script and passes on its progress lines (`SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: ACCEPTED`).
+From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues), The session only launches the script and passes on its progress lines (`SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: ACCEPTED`). `/ai-workflow:issue 324` works one issue itself: it claims it, picks a depth from the issue, runs the phases with the role agents and merges through `gate.ps1`.
 
 One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`. `-Size` overrides the issue's size for that run; risk always comes from the issue.
 
@@ -121,7 +121,7 @@ claude plugin install ai-workflow@ai-workflow
 ```
 
 The plugin also holds eight role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`, `visual-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
-The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and the runner does not use the agents yet.
+The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `/ai-workflow:run` and `run.ps1` still launch the runner.
 `.	estsgents-smoke.ps1` runs each agent and model on the real CLI (spends usage); `.	estsun-tests.ps1` checks the files offline.
 
 After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. Runner sessions do not load plugin hooks.
