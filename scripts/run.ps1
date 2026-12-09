@@ -70,12 +70,6 @@ function Park([int]$n, [string]$reason, [string]$logs) {
     gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
     gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
 }
-# Step off whatever branch a session left behind, onto the latest default branch. Detached, because
-# a branch can be checked out in only one worktree and the owner's folder may hold the default branch.
-function Leave-Branch {
-    git checkout -q --detach "origin/$default"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot check out origin/$default in $Repo" }
-}
 # Latest default branch, clean tree. Leftovers of an interrupted session are never deleted:
 # on an issue branch they are committed to it, anywhere else they are stashed.
 function Sync-Default {

@@ -124,7 +124,7 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
 
 # A rejection counts whatever else is missing; an accept counts only with an observation of every file of every item.
 function Get-VisualVerdict([string]$log, $items) {
-    $verdict = Get-Result "$log.answer" 'VERDICT'; if ($verdict -in 'reject', 'unverified') { return $verdict }
+    $verdict = Get-Result "$log.answer" 'VERDICT'; if ($verdict -eq 'accepted') { $verdict = 'accept' } elseif ($verdict -eq 'need') { $verdict = 'reject' }; if ($verdict -in 'reject', 'unverified') { return $verdict }
     if ($verdict -ne 'accept') { if (-not (Test-Path "$log.answer") -and (Test-LimitHit $log)) { return 'unavailable' }; return 'failed' }
     $text = [IO.File]::ReadAllText("$log.answer")
     foreach ($i in $items) {
