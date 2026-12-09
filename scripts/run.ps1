@@ -24,6 +24,7 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'review.ps1')
 . (Join-Path $PSScriptRoot 'gates.ps1')
 . (Join-Path $PSScriptRoot 'evidence.ps1')
+. (Join-Path $PSScriptRoot 'worktree.ps1')
 # What each size does. The size comes from the issue's Size or Type field, else triage.
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
@@ -41,16 +42,6 @@ function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0])"
     gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
 }
-# Latest default branch, clean tree. Leftovers of an interrupted session are never deleted:
-# on an issue branch they are committed to it, anywhere else they are stashed.
-function Sync-Default {
-    if (git status --porcelain) {
-        if ("$(git symbolic-ref -q --short HEAD)" -like 'issue-*') { git add -A; git commit -q -m 'runner: leftover of an interrupted session' | Out-Null }
-        else { git stash push -u -m 'runner: leftover' | Out-Null }
-    }
-    git fetch origin --quiet
-    Leave-Branch
-}
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
 # then works them) or a closed report issue. The owner closes the milestone; the runner never does.
 $closeouts = @{}
@@ -60,50 +51,27 @@ function Invoke-Closeouts {
         Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
         Where-Object { Test-MilestoneDone $_.number }
     foreach ($m in $done) {
-        $report = "Milestone report: $($m.title)"
-        if (@(gh issue list --state all --milestone $m.title --limit 1000 --json title -q '.[].title') -contains $report) { continue }
-        $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]
-        if ($closeouts[$m.number] -gt $CloseoutRounds) {
-            $n = gh issue create --milestone $m.title --title $report --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look."
-            gh issue close ($n -split '/')[-1] | Out-Null
-            continue
-        }
-        Sync-Default
-        $log = Join-Path $logDir ("milestone-$($m.number)-closeout-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-        $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' "CHECKING MILESTONE '$($m.title)' (ROUND $($closeouts[$m.number]))", 'MILESTONE CHECK' -ProjectTools
+        $lock = Lock-Work "milestone-$($m.number)"; if (-not $lock) { continue }
+        try {
+            $report = "Milestone report: $($m.title)"
+            if (-not (Test-MilestoneDone $m.number) -or @(gh issue list --state all --milestone $m.title --limit 1000 --json title -q '.[].title') -contains $report) { continue }   # rechecked under the lock
+            $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]
+            if ($closeouts[$m.number] -gt $CloseoutRounds) {
+                $n = gh issue create --milestone $m.title --title $report --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look."
+                gh issue close ($n -split '/')[-1] | Out-Null
+                continue
+            }
+            $why = Enter-Worktree "milestone-$($m.number)"; if ($why) { Say $why; continue }
+            $log = Join-Path $logDir ("milestone-$($m.number)-closeout-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+            $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' "CHECKING MILESTONE '$($m.title)' (ROUND $($closeouts[$m.number]))", 'MILESTONE CHECK' -ProjectTools
+        } finally { Exit-Worktree $lock }
     }
 }
-# The runner works in its own git worktree and removes it when the run ends. The owner's folder,
-# its branch and its uncommitted changes are never touched.
-$source = (Resolve-Path $Repo).Path
-$Repo = "$source-runner"   # beside the repo: same drive, so a big repo does not fill C:
-Push-Location $source
-try {
-    $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
-    if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $source. Run: gh repo create --source . --push" }
-    git fetch origin --quiet
-    git worktree prune
-    if (-not (Test-Path $Repo)) {   # still there only after a run that was killed; it is reused, leftovers kept
-        git worktree add -q --detach $Repo "origin/$default"
-        if ($LASTEXITCODE -ne 0) { throw "Cannot create the runner worktree at $Repo" }
-    }
-} finally { Pop-Location }
-Add-EvidenceExclude $Repo
-Say "WORKING IN $Repo"
-Push-Location $Repo
-try {
-    $tried = @()   # parked or worked in this run: not picked again
-    for ($n = 0; $n -lt $MaxIssues; $n++) {
-        if ($Only) {
-            $issue = $Only
-            if ((Get-Issue $issue).state -ne 'OPEN') { Say "#$issue IS NOT OPEN."; break }
-        } else {
-            Invoke-Closeouts
-            $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $Repo -Milestone $Milestone -Exclude $tried
-            if (-not $issue) { Say 'NO READY ISSUES. DONE.'; break }
-        }
-        $tried += $issue
+# One issue, from lock to merge or park. The lock is held on entry and released on every way out.
+function Invoke-Issue([int]$issue, $lock) {
+    try {
         $info = Get-Issue $issue
+        if ($info.state -ne 'OPEN') { Say "#$issue IS NOT OPEN."; return }   # another session may have closed it since the pick
         Say "STARTING #$issue$(if ($info.milestone) { ' OF ' + ($info.milestone.title -split ':')[0] }) - $($info.title)..."
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $issueText = "$($info.title)`n`n$($info.body)"
@@ -116,8 +84,9 @@ try {
         # Issue lint: no acceptance criteria, no work.
         if (-not (Test-HasCriteria $info.body) -and $size -ne 'investigation') {
             Park $issue 'The issue has no acceptance criteria. Add them and run it again.' $base
-            continue
+            return
         }
+        $why = Enter-Worktree "issue-$issue"; if ($why) { Park $issue $why $base; return }   # every agent, triage included, works on the issue's branch
         $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown, and whether the criteria need visual evidence
         if ($unsized -or $tiers[$size].pr) { $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING' }
         if ($unsized) {
@@ -127,7 +96,6 @@ try {
         $tier = $tiers[$size]
         $model = $tier.model
         Say "SIZE: $($size.ToUpper())"
-        Sync-Default
         $reason = ''                                             # non-empty = the runner parks the issue
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
         if (-not $reason) {
@@ -140,19 +108,29 @@ try {
         }
         if (-not $reason -and $pr) { $reason = Invoke-PrLoop $issue $pr $tier $model $issueText $base }
         if ($reason) { Park $issue $reason $base }
-    }
-} finally {
-    # Remove the worktree. Uncommitted work of an interrupted session is first committed to its issue
-    # branch; if it belongs to no issue branch, the worktree is kept instead of losing it.
-    if ((git status --porcelain) -and "$(git symbolic-ref -q --short HEAD)" -like 'issue-*') {
-        git add -A; git commit -q -m 'runner: leftover of an interrupted session' | Out-Null
-    }
-    $dirty = [bool](git status --porcelain)
-    Save-Evidence $Repo $logDir
-    Pop-Location
-    if ($dirty) { Say "WORKTREE KEPT, IT HOLDS UNCOMMITTED WORK: $Repo" }
-    else {
-        git -C $source worktree remove --force $Repo
-        if ($LASTEXITCODE -ne 0) { Say "COULD NOT REMOVE THE WORKTREE (A PROGRAM MAY HOLD FILES OPEN): $Repo" }
-    }
+    } finally { Exit-Worktree $lock }
 }
+# Each issue runs in its own worktree under its own lock (worktree.ps1), so parallel sessions never collide.
+# The owner's folder, its branch and its uncommitted changes are never touched.
+$source = (Resolve-Path $Repo).Path
+$Repo = ''   # set by Enter-Worktree
+Push-Location $source
+try {
+    $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
+    if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $source. Run: gh repo create --source . --push" }
+    git fetch origin --quiet
+    Add-EvidenceExclude $source
+    $tried = @()   # parked, worked or refused in this run: not picked again
+    for ($n = 0; $n -lt $MaxIssues; $n++) {
+        if ($Only) { $issue = $Only }
+        else {
+            Invoke-Closeouts
+            $issue = & (Join-Path $PSScriptRoot 'next-issue.ps1') -Repo $source -Milestone $Milestone -Exclude $tried
+            if (-not $issue) { Say 'NO READY ISSUES. DONE.'; break }
+        }
+        $tried += $issue
+        $lock = Lock-Work "issue-$issue"
+        if (-not $lock) { Say "#$issue IS RUNNING IN ANOTHER SESSION. SKIPPED."; $n--; if ($Only) { break }; continue }
+        Invoke-Issue $issue $lock
+    }
+} finally { Pop-Location }

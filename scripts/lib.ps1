@@ -10,19 +10,24 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         Say "$($who.ToUpper()) IS $Doing..."
     }
     $git = Join-Path $WorkDir '.git'; if (Test-Path $git -PathType Leaf) { $git = [IO.Path]::Combine($WorkDir, ((Get-Content $git -First 1) -replace '^gitdir: ')) }   # a worktree: .git is a file naming the real folder
-    $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }   # tools append progress lines while it exists; a session that already has the file keeps it
+    $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }; $pidFile = Join-Path $git 'runner-agent.pid'   # tools append progress lines while it exists; a session that already has the file keeps it
     $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
     try {
         $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
             -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
         $null = $p.Handle   # without this, ExitCode is empty on PowerShell 5.1
+        if (Test-Path $git -PathType Container) { Set-Content $pidFile $p.Id }   # a killed runner leaves it: the next holder of the folder kills this agent
         do {
             $done = $p.WaitForExit(5000)
             Get-Content $events -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $seen | ForEach-Object { Say $_.ToUpper(); $seen++ }
             if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; return -1 }
         } until ($done)
         return $p.ExitCode
-    } finally { Remove-Item $in -ErrorAction SilentlyContinue; if ($own) { Remove-Item $events -ErrorAction SilentlyContinue } }
+    } finally {
+        if ($p -and -not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null; $null = $p.WaitForExit(5000) }   # Ctrl+C or a stopped pipeline
+        if ($p.HasExited) { Remove-Item $pidFile -ErrorAction SilentlyContinue }
+        Remove-Item $in -ErrorAction SilentlyContinue; if ($own) { Remove-Item $events -ErrorAction SilentlyContinue }
+    }
 }
 # Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.
 function Get-Result([string]$Log, [string]$Key) {

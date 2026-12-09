@@ -73,4 +73,4 @@ function Add-EvidenceExclude([string]$repo) {   # captures under .evidence/ are 
     $file = Join-Path (git -C $repo rev-parse --path-format=absolute --git-common-dir) 'info\exclude'
     if (@(Get-Content $file -ErrorAction SilentlyContinue) -notcontains '.evidence/') { Add-Content $file "`n.evidence/" }
 }
-function Save-Evidence([string]$repo, [string]$logDir) { if (Test-Path "$repo\.evidence") { Copy-Item -Recurse "$repo\.evidence" "$logDir\worktree-evidence-$(Get-Date -Format 'yyyyMMdd-HHmmss')" } }
+function Save-Evidence([string]$repo, [string]$logDir) { if (Test-Path "$repo\.evidence") { Copy-Item -Recurse "$repo\.evidence" "$logDir\worktree-evidence-$(Split-Path $repo -Leaf)-$(Get-Date -Format 'yyyyMMdd-HHmmss-fff')" } }
