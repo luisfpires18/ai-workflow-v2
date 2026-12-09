@@ -128,6 +128,25 @@ function Commit([string]$branch, [string]$checks) {
 Commit 'master' "echo checks ok`nexit 0`n"
 cmd /c "git checkout -q -B issue-1 2>nul & git -c user.name=t -c user.email=t@t commit -q --allow-empty -m work 2>nul & git push -q -u origin issue-1 2>nul"
 Check 'gate: passing checks' (Invoke-Checks 1 "$tmp\c1.log") ''
+# gate.ps1 end to end on issue-1: a fake gh first on PATH answers and logs, the repo and the checks are real
+$sha1 = "$(git rev-parse origin/issue-1)"; $gh = "$tmp\ghbin"; New-Item -ItemType Directory $gh -Force | Out-Null
+Set-Content "$gh\gh.cmd" "@echo off`r`necho %*>> `"%~dp0gh.log`"`r`necho %* | findstr /c:`"repo view`" >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:headRefOid >nul && (type `"%~dp0sha.txt`"& exit /b 0)`r`nexit /b 0"
+Set-Content "$gh\sha.txt" $sha1; Set-Content "$tmp\triage.log" 'EVIDENCE: none'
+$oldPath = $env:PATH; $oldLa = $env:LOCALAPPDATA; $env:PATH = "$gh;$env:PATH"; $env:LOCALAPPDATA = "$tmp\la"
+function GateRun { $global:out = powershell -NoProfile -File (Join-Path $scripts 'gate.ps1') -Issue 1 -Pr 1 -TriageLog "$tmp\triage.log" -Merge; $LASTEXITCODE }
+function GateMerges { @(Get-Content "$gh\gh.log" -ErrorAction SilentlyContinue | Where-Object { $_ -like "pr merge 1 --squash --delete-branch --match-head-commit $sha1*" }).Count }
+Check 'gate.ps1: a clean PR merges by its head sha' "$(GateRun)|$($global:out[-1])|$(GateMerges)" '0|GATE: merged|1'
+Set-Content "$Repo\stray.txt" x
+Check 'gate.ps1: an untracked file fails the gate and merges nothing more' "$(GateRun)|$($global:out[-1])|$(GateMerges)" '1|GATE: failed|1'
+Remove-Item "$Repo\stray.txt"; $env:PATH = $oldPath; $env:LOCALAPPDATA = $oldLa
+. (Join-Path $scripts 'evidence.ps1')
+Check 'head: the commit being merged, clean' (Get-HeadProblem 1 $sha1) ''
+Check 'head: another commit' ((Get-HeadProblem 1 ('0' * 40)) -match 'not the PR head') $true
+Check 'head: no such branch' ((Get-HeadProblem 9 $sha1) -match 'Cannot check out') $true
+Set-Content "$Repo\stray.txt" x
+Check 'head: an untracked file' ((Get-HeadProblem 1 $sha1) -match 'uncommitted or untracked') $true
+Remove-Item "$Repo\stray.txt"; Add-EvidenceExclude $Repo; New-Item -ItemType Directory "$Repo\.evidence\issue-1" -Force | Out-Null; Set-Content "$Repo\.evidence\issue-1\a.png" x
+Check 'head: ignored captures do not count' (Get-HeadProblem 1 $sha1) ''
 cmd /c "git checkout -q master 2>nul"
 Commit 'issue-2' "exit 0`n# weakened`n"
 Check 'gate: PR that edits checks.sh is refused' ((Invoke-Checks 2 "$tmp\c2.log") -match 'changes `.ai/checks.sh`') $true
@@ -147,7 +166,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'next-issue.ps1', 'gate.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }

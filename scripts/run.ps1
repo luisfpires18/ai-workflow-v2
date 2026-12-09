@@ -24,7 +24,6 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 . (Join-Path $PSScriptRoot 'review.ps1')
 . (Join-Path $PSScriptRoot 'gates.ps1')
 . (Join-Path $PSScriptRoot 'evidence.ps1')
-
 # What each size does. Label an issue size:<name>; unlabelled issues are triaged. model:<id> overrides the model.
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
@@ -32,11 +31,9 @@ $tiers = @{
     standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $true;  fix = 2; plan = $true }
     large         = @{ prompt = 'split';           pr = $false; model = 'opus';   step = 'SPLITTING', 'SPLIT' }
 }
-
 if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
 if ($ForceSize -and -not $tiers.ContainsKey($ForceSize.ToLower())) { throw "Unknown size '$ForceSize'. Use: $($tiers.Keys -join ', ')." }
 if ($Only) { $MaxIssues = 1 }
-
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it.
 # $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'.
 # Returns the exit code (-1 = timed out).
@@ -64,25 +61,15 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
     }
     throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }
-
 function Get-Issue([int]$n) {
     $i = gh issue view $n --json state,labels,title,body,milestone | ConvertFrom-Json
     $i | Add-Member labelNames @($i.labels | ForEach-Object { $_.name }) -PassThru
 }
-
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0])"
     gh issue edit $n --remove-label wip --add-label needs-human | Out-Null
     gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
 }
-
-# Step off whatever branch a session left behind, onto the latest default branch. Detached, because
-# a branch can be checked out in only one worktree and the owner's folder may hold the default branch.
-function Leave-Branch {
-    git checkout -q --detach "origin/$default"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot check out origin/$default in $Repo" }
-}
-
 # Latest default branch, clean tree. Leftovers of an interrupted session are never deleted:
 # on an issue branch they are committed to it, anywhere else they are stashed.
 function Sync-Default {
@@ -93,7 +80,6 @@ function Sync-Default {
     git fetch origin --quiet
     Leave-Branch
 }
-
 # Close an epic (a split large issue) once none of its children is open.
 function Close-FinishedEpics {
     $open = gh issue list --state open --limit 500 --json number,body,labels | ConvertFrom-Json
@@ -104,7 +90,6 @@ function Close-FinishedEpics {
         }
     }
 }
-
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
 # then works them) or a report issue. The owner closes the milestone; the runner never does.
 $closeouts = @{}
@@ -126,7 +111,6 @@ function Invoke-Closeouts {
         $null = Invoke-Claude (Get-Prompt 'closeout' @{ MILESTONE = $m.title }) $log 'sonnet' "CHECKING MILESTONE '$($m.title)' (ROUND $($closeouts[$m.number]))", 'MILESTONE CHECK' -ProjectTools
     }
 }
-
 # The runner works in its own git worktree and removes it when the run ends. The owner's folder,
 # its branch and its uncommitted changes are never touched.
 $source = (Resolve-Path $Repo).Path
@@ -144,7 +128,6 @@ try {
 } finally { Pop-Location }
 Add-EvidenceExclude $Repo
 Say "WORKING IN $Repo"
-
 Push-Location $Repo
 try {
     foreach ($l in @('wip', 'FBCA04'), @('needs-human', 'D93F0B'), @('blocked', 'B60205'), @('epic', '5319E7'),
@@ -153,7 +136,6 @@ try {
     }
     # A crashed run leaves wip behind. One runner per repo, so any wip is stale.
     gh issue list --state open --label wip --json number -q '.[].number' | ForEach-Object { gh issue edit $_ --remove-label wip | Out-Null }
-
     for ($n = 0; $n -lt $MaxIssues; $n++) {
         Close-FinishedEpics
         if ($Only) {
@@ -169,13 +151,11 @@ try {
         Say "STARTING #$issue$(if ($info.milestone) { ' OF ' + ($info.milestone.title -split ':')[0] }) - $($info.title)..."
         $base = Join-Path $logDir ("issue-$issue-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
         $issueText = "$($info.title)`n`n$($info.body)"
-
         # Issue lint: no acceptance criteria, no work.
         if (-not (Test-HasCriteria $info.body) -and -not ($info.labelNames -contains 'size:investigation')) {
             Park $issue 'The issue has no acceptance criteria. Add them, then remove the `needs-human` label.' $base
             continue
         }
-
         # Size: forced by -Size, else from the issue itself (label, then form field), else triage.
         $size = $ForceSize.ToLower()
         if (-not $size) { $size = ($info.labelNames | Where-Object { $_ -like 'size:*' } | Select-Object -First 1) -replace '^size:' }
@@ -202,7 +182,6 @@ try {
         $label = $info.labelNames | Where-Object { $_ -like 'model:*' } | Select-Object -First 1
         if ($label) { $model = $label.Substring(6) }
         Say "SIZE: $($size.ToUpper())"
-
         Sync-Default
         gh issue edit $issue --add-label wip | Out-Null
         $reason = ''                                             # non-empty = the runner parks the issue
@@ -210,14 +189,12 @@ try {
         if (-not $reason -and -not ((Get-Issue $issue).labelNames -contains 'needs-human')) {
             foreach ($try in 1, 2) { if ((Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools) -ne -1) { break } }   # timed out: a fresh session continues the branch, once
         }
-
         $info2 = Get-Issue $issue
         $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
         $stop = $info2.labelNames -contains 'needs-human'        # an agent parked it itself
         if (-not $reason -and -not $stop -and -not $pr -and $info2.state -eq 'OPEN' -and -not ($info2.labelNames -contains 'epic')) {
             $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
         }
-
         if (-not $reason -and -not $stop -and $pr) { $reason = Invoke-PrLoop $issue $pr $info $tier $model $issueText $base }
         if ($reason) { Park $issue $reason $base } else { gh issue edit $issue --remove-label wip | Out-Null }
     }

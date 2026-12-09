@@ -7,11 +7,9 @@ function Get-Manifest([string]$body) {
     })
     @{ head = [regex]::Match($section, '(?m)^Head: *`?([0-9a-f]{7,40})').Groups[1].Value; items = $items }
 }
-
 function Test-VisualRequired([string[]]$labels, [string]$triageLog, [string]$body) {   # fails closed: only triage can say "none"
     $labels -contains 'evidence:visual' -or (Get-Result $triageLog 'EVIDENCE') -ne 'none' -or (Get-Manifest $body).items.Count -gt 0
 }
-
 # Seconds to sample from a clip of $d seconds, from $windows like "0.4-0.9, 2.0-2.5". Throws why it cannot.
 function Get-FrameTimes([double]$d, [string]$windows) {
     if (-not $windows) { if ($d -gt 2.5) { throw "is $d s long and needs time windows" }; $windows = "0-$d" }
@@ -24,7 +22,6 @@ function Get-FrameTimes([double]$d, [string]$windows) {
     }) | Sort-Object -Unique
     if ($times.Count -gt 24) { throw 'needs more than 24 frames; narrow its windows' } else { $times }
 }
-
 # Copies the evidence into $dir. Returns @{ items; head; park (nobody can review it); reject (stale or malformed, the fixer repairs it) }.
 function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
     $view = gh pr view $pr --json headRefOid,body | ConvertFrom-Json; $m = Get-Manifest $view.body
@@ -67,13 +64,11 @@ function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
     }
     $r
 }
-
 function Test-CheckPassed([string]$name, [string]$log) {   # only a reported pass counts: absent, skipped or failed proves nothing
     $hits = @($log -split "`n" | ForEach-Object { $_ -replace '^.*\t\S+Z ' } |   # the prefix of `gh run view --log`
         Where-Object { $name -and $_ -match "(?<!\w)$([regex]::Escape($name))(?!\w)" } | ForEach-Object { $_.Replace($name, '') })
     [bool]($hits -match '(?i)\b(ok|pass|passed)\b|[\u2713\u2714\u221A]') -and -not ($hits -match '(?i)\b(not (ok|pass\w*)|fail\w*|skip\w*|todo|error)\b')
 }
-
 function Add-EvidenceExclude([string]$repo) {   # captures under .evidence/ are never committed, and outlive the worktree
     $file = Join-Path (git -C $repo rev-parse --path-format=absolute --git-common-dir) 'info\exclude'
     if (@(Get-Content $file -ErrorAction SilentlyContinue) -notcontains '.evidence/') { Add-Content $file "`n.evidence/" }

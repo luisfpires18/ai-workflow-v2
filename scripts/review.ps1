@@ -1,5 +1,4 @@
 # Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1 (uses $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
-
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer.
 # $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
 # $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id; then agy does not swap to its Claude models.
@@ -28,7 +27,6 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     }
     Remove-Item $file -ErrorAction SilentlyContinue
 }
-
 # Investigation before planning, on a non-Claude model, so the planner starts from a short brief
 # instead of spending its own context on exploring. agy first, then codex. Returns the brief,
 # or '' when neither is installed or answers; the planner then investigates by itself.
@@ -45,7 +43,6 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
     }
     ''
 }
-
 $ladder = @(   # one rung per review round of a plan or a PR, model and effort; round 6 is the emergency one
     @{ codex = 'gpt-6-luna medium';    agy = 'gemini-4-hydrogen-medium'; claude = 'haiku high' }
     @{ codex = 'gpt-6-luna high';      agy = 'gemini-4-hydrogen-high';   claude = 'sonnet medium' }
@@ -54,7 +51,6 @@ $ladder = @(   # one rung per review round of a plan or a PR, model and effort; 
     @{ codex = 'gpt-6.2-sol low';      agy = 'gemini-4-neon-medium';     claude = 'opus high' }
     @{ codex = 'gpt-6.2-astra medium'; agy = 'gemini-4-neon-high';       claude = 'fable medium' }   # fable out: opus xhigh (Invoke-Claude)
     @{ agy = 'claude-opus-5-5-high'; claude = 'fable medium' })   # after the emergency: agy's Claude, its own quota
-
 # One review round. codex and agy (Antigravity) each review alone with the rung's model; one that is not installed, fails or
 # gives no verdict is left out. claude reviews only when neither answered. After round 6 agy's Claude reviews alone. The stricter verdict wins.
 # $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log; findings (of all who did not accept) }.
@@ -74,7 +70,6 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$R
     @{ verdict = "$(@('major', 'minor', 'accept' | Where-Object { @($got | ForEach-Object { $_.verdict }) -contains $_ })[0])"; reviewer = @($got | ForEach-Object { $_.name }) -join ' and '; log = $log
        findings = ($open | ForEach-Object { "$($_.name):`n$(Get-LogTail "$($_.log).answer")" }) -join "`n`n" }
 }
-
 # Major findings become a sub-issue of $parent. The caller works it at once and closes it. Returns its number.
 # shortcut: a run that dies in between leaves it open; the loop then picks it and parks it for lacking criteria.
 function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
@@ -83,12 +78,10 @@ function New-SubIssue([int]$parent, [string]$title, [string]$findings) {
     Say "MAJOR FINDINGS: $(if ($n) { "SUB-ISSUE #$n OPENED, WORKING IT NOW." } else { 'SUB-ISSUE NOT OPENED. FIXING THEM ANYWAY.' })"
     $n
 }
-
 function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase, [int]$Round = 1) {
     # shortcut: only huge single files are cut; a PR with very many big files can still overflow and get parked.
     Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW' -Round $Round
 }
-
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
 # "## Plan" comment, the round's reviewers accept it or ask for changes. Major: a sub-issue, the planner revises, the next round reviews (6 rounds, then claude once).
 # Minor, or still open after that: the findings go to the implementer. Returns '' to go on, else the reason to park.
@@ -99,14 +92,12 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         $comments = @((gh issue view $issue --json comments | ConvertFrom-Json).comments | ForEach-Object { [string]$_.body })
         if ($comments | Where-Object { $_ -match '^\s*Plan accepted' }) { return '' }
         if ($round -eq 1) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
-
         $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' 'PLANNING', 'PLAN' -ProjectTools
         if ($sub) { gh issue close $sub --comment "Plan of #$issue revised." | Out-Null }
         $issueNow = gh issue view $issue --json comments,labels | ConvertFrom-Json
         if (@($issueNow.labels | ForEach-Object { $_.name }) -contains 'needs-human') { return '' }   # the planner parked it
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
         if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
-
         $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW' -Round $round
         if ($r.verdict -eq 'accept') {
             gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
@@ -121,10 +112,9 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         $sub = New-SubIssue $issue "Revise the plan of #$issue (review round $round)" $findings
     }
 }
-
 # A rejection counts whatever else is missing; an accept counts only with an observation of every file of every item.
 function Get-VisualVerdict([string]$log, $items) {
-    $verdict = Get-Result "$log.answer" 'VERDICT'; if ($verdict -in 'reject', 'unverified') { return $verdict }
+    $verdict = Get-Result "$log.answer" 'VERDICT'; if ($verdict -eq 'accepted') { $verdict = 'accept' } elseif ($verdict -eq 'need') { $verdict = 'reject' }; if ($verdict -in 'reject', 'unverified') { return $verdict }
     if ($verdict -ne 'accept') { if (-not (Test-Path "$log.answer") -and (Test-LimitHit $log)) { return 'unavailable' }; return 'failed' }
     $text = [IO.File]::ReadAllText("$log.answer")
     foreach ($i in $items) {
@@ -134,7 +124,6 @@ function Get-VisualVerdict([string]$log, $items) {
     }
     'accept'
 }
-
 # codex and agy each review alone, claude only when neither can run. All take images only (tests/visual-smoke.ps1), so audio and
 # timing need a passed test. Returns @{ results; findings (for the fixer); park (no honest verdict) }. -Final: only claude opus at xhigh effort judges, and what it cannot verify is a finding, not a park.
 function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$logBase, [switch]$Final,
