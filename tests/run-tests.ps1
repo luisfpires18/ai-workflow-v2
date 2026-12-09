@@ -300,6 +300,9 @@ Check 'issue command: escalates, and no merge on a major finding at the top' ($c
 Check 'issue command: the gate is the only merge, then closes the issue' ($cmd -match 'gate\.ps1[^\n]*-Merge' -and $cmd -notmatch 'gh pr merge|--squash' -and $cmd -match 'gh issue close') $true
 Check 'issue command: run.ps1 still takes -Issue and /run launches it' ((Get-Content -Raw (Join-Path $root 'scripts\run.ps1')) -match '\$Issue' -and (Get-Content -Raw (Join-Path $root 'commands\run.md')) -match 'run\.ps1') $true
 
+# --- command: /ai-workflow:run, the milestone close-out in run.ps1 ---
+Check 'run.ps1: -MaxIssues 0 runs only the close-out, after the issue loop' (Test-Order (Get-Content -Raw (Join-Path $scripts 'run.ps1')) 'for ($n = 0; $n -lt $MaxIssues', 'Invoke-Issue $issue $lock', 'if (-not $MaxIssues) { Invoke-Closeouts }') $true
+
 # --- markdown: no control character but a leading tab, LF and CR-LF (#67: a tool turned \t, \a, \r into them) ---
 $ctrl = '(?m)^\t*[^\t\r\n]+\t|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'
 Check 'markdown: the pattern takes tab mid-line, BEL, stray CR and leaves leading tab, LF, CR-LF' ((@("a`tb", "a`ab", "a`rb", "`tx`r`ny`n") | ForEach-Object { $_ -match $ctrl }) -join ',') 'True,True,True,False'
