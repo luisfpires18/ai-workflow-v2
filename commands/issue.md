@@ -1,22 +1,24 @@
 ---
-description: Run the autonomous workflow on one GitHub issue of this repository
-argument-hint: "<issue number> [small|standard|large|investigation]"
+description: Work one GitHub issue of this repository end to end with the role agents
+argument-hint: "<issue number>"
 ---
 
-Start the ai-workflow runner on one issue of the repository in the current working directory. You are only the launcher: the script does the work in fresh processes. Do not implement, review or merge the issue yourself, in this session or in subagents.
+You are the orchestrator for one issue. Run the phases below yourself, in order, with the Agent tool. Never start a nested session or the runner script, never merge by hand, never ask the owner a question: settle choices and write the reason on the issue or PR.
 
-Arguments given: `$ARGUMENTS`
-- First: the issue number (a leading `#` is fine). Without it, ask which issue and stop.
-- Second, optional: a size to force. Without it the size comes from the issue itself (its `### Size` field), and only if the issue says nothing is it triaged.
+Arguments given: `$ARGUMENTS`. The first is the issue number (a leading `#` is fine); without it, ask which issue and stop. In this file `N` is the issue, `P` the PR number, `W` the worktree path. Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`, run with the PowerShell tool as `powershell -NoProfile -File <script> ...`. The worktree is outside your working directory: every shell call and every agent prompt carries the absolute path `W`.
 
-Run this in the background with the PowerShell tool, adding `-Size` only when given:
+Each role call is `Agent` with `subagent_type: ai-workflow:<name>` and `model:` from the depth; its prompt has the issue number, `W`, the latest `## Plan` comment and the open findings. Advisors: one `agent.ps1 -PromptFile f -Rungs '<rung>' -TimeoutMin 8 -MaxRetries 0` per advisor (rungs: Neon `agy gemini-4-neon-medium`, Terra `codex gpt-6.1-terra high`, Sol `codex gpt-6.2-sol low`, Astra `codex gpt-6.2-astra medium`). `AGENT: none` or `AGENT: timeout` = go on without that advisor. Pass the answers on as "Advisor notes (Neon): ...".
 
-```
-powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scripts/run.ps1" -Repo "<current working directory>" -Issue <number> -Size <size>
-```
+1. Claim: `claim.ps1 -Issue N` in the repo. Go on only after a `WORKTREE: <path>` line. `RUNNING IN ANOTHER SESSION` = report and stop.
+2. Depth, from the issue body, not labels: `### Size` small or investigation = Light; standard or none = Default; large = Deep; large with `### Risk` high, or architecture, security or migration work = Complex. Post `Depth: <X> — <reason>` with `gh issue comment`. Phases with no Complex column (Plan, Plan review, Code review) run Complex as Deep.
+3. Investigate: `subagent_type: ai-workflow:investigator`, model haiku/sonnet/opus/fable for Light/Default/Deep/Complex; Neon on Complex.
+4. Plan: `subagent_type: ai-workflow:planner`, model sonnet/opus/fable for Light/Default/Deep; Neon on Light and Default, Astra on Deep. Post the result as a `## Plan` comment.
+5. Plan review: `subagent_type: ai-workflow:plan-reviewer`, model opus; Terra and Neon on Default, Sol and Astra on Deep. Skipped on Light. Plan review: at most 3 rounds. NEED CHANGES: the planner revises with the findings.
+6. Develop: `subagent_type: ai-workflow:implementer`, model sonnet, one agent (one branch and worktree per issue). It writes and runs the tests and opens the PR; note `P`.
+7. Integration and build: `gate.ps1 -Issue N -Pr P -TriageLog f` (no `-Merge`) after `cd W` in the same call, in the background (CI can outlast the tool timeout). `f` is a file outside the repo holding `EVIDENCE: none` or `EVIDENCE: required`. `GATE: failed` or `GATE: timeout`: the implementer fixes it, one code-review round.
+8. Code review: `subagent_type: ai-workflow:code-reviewer`, model opus; advisors as in plan review. Skipped on Light. Code review: at most 3 rounds. NEED CHANGES: the implementer fixes on the same PR, then back to 7.
+9. QA: `subagent_type: ai-workflow:runtime-tester`, `subagent_type: ai-workflow:functional-tester` and, when a criterion is about something to see or hear, `subagent_type: ai-workflow:visual-tester`, as separate calls. Post each full reply (commands, output, PASS/WAIT/FAIL lines) with `gh pr comment P --body-file`. Any NEED CHANGES: the implementer fixes, then back to 7. QA: at most 3 rounds.
+10. Final acceptance: check every criterion of the issue against the tester replies and the PR's `## Evidence`. A gap goes back as a QA round.
+11. Delivery: for visual evidence, save the visual-tester reply to a file and run `gate.ps1 -Issue N -Pr P -TriageLog f -Verdict <file> -Digest <digest> -Merge` (the digest is the `DIGEST:` line of the gate's earlier output); otherwise `gate.ps1 -Issue N -Pr P -TriageLog f -Merge`. It is the only merge: `GATE: merged`. Then `gh issue close N` if still open, `cd` out of `W`, wait until all agents returned, run `claim.ps1 -Issue N -Release` from the repo, and report the depth, the rounds, the PR and the result.
 
-Before starting, tell the user in one line which issue will run, on which repository, and whether the size is forced. Agents started by the script run with `bypassPermissions` in that repository.
-
-While it runs, watch its output file with the Monitor tool, and re-arm the monitor when it expires. The script prints one line per event (`STARTING #650 OF M5 - title...`, `SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: NEED CHANGES`). Pass each new line on as it is, with nothing added, and write nothing when there are no new lines.
-
-When the script exits, stop the monitor and report from its output: the size used, and whether the issue was merged, was split into child issues, was skipped because another session is running it (`RUNNING IN ANOTHER SESSION`: a result, not a failure), or was parked (with the reason line), and where the logs are. If it fails to start, show the error line and stop; do not work around it.
+Escalation: a loop at its limit raises the depth one step (Light, Default, Deep, Complex; leaving Light turns plan review and code review on) and gets 3 new rounds. At Complex, or on a major finding that stays open: no merge; comment the open findings on the issue, release the claim, and stop.

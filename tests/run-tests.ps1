@@ -266,6 +266,24 @@ foreach ($n in 'implementer', 'runtime-tester', 'functional-tester') {
 }
 Check 'toolkit: the runner prompt carries the same implementer line' (@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
 
+# --- command: /ai-workflow:issue runs the phases itself with the role agents ---
+$cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
+$phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
+$at = @($phases | ForEach-Object { [regex]::Match($cmd, "(?m)^\d+\. $([regex]::Escape($_))\b").Index })
+Check 'issue command: the phases are numbered steps, in order' ((@($at | Where-Object { $_ -gt 0 }).Count -eq $phases.Count) -and (($at | Sort-Object) -join ',') -eq ($at -join ',')) $true
+Check 'issue command: claims the issue and releases it' ($cmd -match 'claim\.ps1 -Issue' -and $cmd -match 'claim\.ps1 -Issue \S+ -Release') $true
+Check 'issue command: no nested session, no runner' ($cmd -match 'claude -p' -or $cmd -match 'run\.ps1 -') $false
+$called = @([regex]::Matches($cmd, 'subagent_type: ai-workflow:([\w-]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+Check 'issue command: calls exactly the 8 role agents' ($called -join ',') (($agents | ForEach-Object { $_[0] } | Sort-Object) -join ',')
+Check 'issue command: depths and the posted reason' (@('Light', 'Default', 'Deep', 'Complex', 'Depth:') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
+Check 'issue command: Light skips exactly plan review and code review' ((@($cmd -split '\r?\n' | Where-Object { $_ -cmatch 'Skipped on Light' } | ForEach-Object { ($_ -replace '^\d+\. ').Split(':')[0] })) -join ',') 'Plan review,Code review'
+Check 'issue command: testers reported on the PR, visual verdict to the gate' (@('gh pr comment', '-TriageLog', '-Digest', '-Verdict') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
+$lim = @([regex]::Matches($cmd, '(Plan review|Code review|QA): at most (\d+) rounds') | ForEach-Object { [int]$_.Groups[2].Value })
+Check 'issue command: three loops, each at most 5 rounds' ($lim.Count -eq 3 -and @($lim | Where-Object { $_ -gt 5 }).Count -eq 0) $true
+Check 'issue command: escalates, and no merge on a major finding at the top' ($cmd -match 'Escalat' -and $cmd -match 'no merge') $true
+Check 'issue command: the gate is the only merge, then closes the issue' ($cmd -match 'gate\.ps1[^\n]*-Merge' -and $cmd -notmatch 'gh pr merge|--squash' -and $cmd -match 'gh issue close') $true
+Check 'issue command: run.ps1 still takes -Issue and /run launches it' ((Get-Content -Raw (Join-Path $root 'scripts\run.ps1')) -match '\$Issue' -and (Get-Content -Raw (Join-Path $root 'commands\run.md')) -match 'run\.ps1') $true
+
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
