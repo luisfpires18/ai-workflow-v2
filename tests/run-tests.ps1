@@ -285,6 +285,7 @@ Check 'issue command: invalid-plan goes to step 4, then step 5 even on Light' (T
 $ext = & $kind 'external'
 Check 'issue command: external comments, releases, checks the release, stops, never merges' ((Test-Order $ext 'gh issue comment N', 'No label, no merge, no question', 'cd', 'claim.ps1 -Issue N -Release', '#N RELEASED', 'stop') -and $ext -match 'BLOCKED: external: <what> \S+ unblocks when <condition>' -and $ext -notmatch 'gate\.ps1|-Merge|needs-human') $true
 Check 'issue command: step 5 keeps plan review for a revised plan on Light' ([regex]::Match($cmd, '(?m)^5\. Plan review.*$').Value.Contains('except for a plan revised after `invalid-plan`')) $true
+Check 'issue command: review verdicts are posted on GitHub' ((Test-Order $cmd 'Post each reply with `gh issue comment N --body-file`', 'Plan review: at most 3') -and (Test-Order $cmd 'Post each reply with `gh pr comment P --body-file`', 'Code review: at most 3')) $true
 Check 'issue command: an open external blocker is checked before the claim' (Test-Order ([regex]::Match($cmd, '(?m)^1\. Claim.*$').Value) 'latest issue comment starts with `BLOCKED: external:`', 'If it holds', 'Unblocked:', 'does not hold', 'stop with no claim and no new work', 'claim.ps1 -Issue N') $true
 Check 'issue command: claims the issue and releases it' ($cmd -match 'claim\.ps1 -Issue' -and $cmd -match 'claim\.ps1 -Issue \S+ -Release') $true
 Check 'issue command: no nested session, no runner' ($cmd -match 'claude -p' -or $cmd -match 'run\.ps1 -') $false
