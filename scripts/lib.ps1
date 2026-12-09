@@ -55,7 +55,7 @@ function Limit-Diff([string]$diff, [int]$Max = 200000) {
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
 function Get-Prompt([string]$name, [hashtable]$vars) {
     $t = Get-Content -Raw (Join-Path $root "prompts\$name.md")
-    $t = $t.Replace('{{RULES}}', (Get-Content -Raw (Join-Path $root 'prompts\rules.md')) + "- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it.`n")
+    $t = $t.Replace('{{RULES}}', ((Get-Content (Join-Path $root 'prompts\rules.md') | Where-Object { $_ -cnotmatch 'BLOCKED:' }) -join "`n") + "`n- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it. Lacking credentials or access is ``needs-human`` too: comment the exact question on the issue.`n")
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }

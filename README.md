@@ -41,7 +41,7 @@ Enforced by the script, not by prose:
 - One lock per issue lives in the repo's git folder, held as long as its session lives. A second session on the same issue, or on a milestone check, skips it (`RUNNING IN ANOTHER SESSION`, a result, not a failure; exit 0 with `-Issue`). The lock of a dead session is taken over, and the agent it left running is killed first.
 - Leftover work of an interrupted session is committed to its issue branch, never deleted; a re-run continues from that branch and its PR. A folder that holds work that could not be committed is kept, and the issue parks.
 
-Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line to it. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
+Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the `RESULT:` line and leaves out the `BLOCKED:` line, which only `/ai-workflow:issue` handles. Everything else is guidance the agent weighs: reuse existing code, plan when the approach is not obvious, verify like a user. The only exact-format lines are the ones the script parses: `RESULT:`, `VERDICT:`, `SIZE:`, `EVIDENCE:`, `SEEN`, `PROVES`, the PR's `## Evidence` lines, `Closes #N`, `Part of #N`, `Depends on #N`.
 
 ## Visual evidence
 
