@@ -298,7 +298,57 @@ $lim = @([regex]::Matches($cmd, '(Plan review|Code review|QA): at most (\d+) rou
 Check 'issue command: three loops, each at most 5 rounds' ($lim.Count -eq 3 -and @($lim | Where-Object { $_ -gt 5 }).Count -eq 0) $true
 Check 'issue command: escalates, and no merge on a major finding at the top' ($cmd -match 'Escalat' -and $cmd -match 'no merge') $true
 Check 'issue command: the gate is the only merge, then closes the issue' ($cmd -match 'gate\.ps1[^\n]*-Merge' -and $cmd -notmatch 'gh pr merge|--squash' -and $cmd -match 'gh issue close') $true
-Check 'issue command: run.ps1 still takes -Issue and /run launches it' ((Get-Content -Raw (Join-Path $root 'scripts\run.ps1')) -match '\$Issue' -and (Get-Content -Raw (Join-Path $root 'commands\run.md')) -match 'run\.ps1') $true
+Check 'issue command: run.ps1 still takes -Issue and /run launches it' ((Get-Content -Raw (Join-Path $root 'scripts\run.ps1')) -match '\$Issue' -and (@('claude -p ''/ai-workflow:issue N''', 'run.ps1', '-Issue N', '-MaxIssues 0') | Where-Object { -not (Get-Content -Raw (Join-Path $root 'commands\run.md')).Contains($_) }).Count -eq 0) $true
+
+# --- command: /ai-workflow:run, the milestone close-out in run.ps1 ---
+Check 'run.ps1: -MaxIssues 0 runs only the close-out, after the issue loop' (Test-Order (Get-Content -Raw (Join-Path $scripts 'run.ps1')) 'for ($n = 0; $n -lt $MaxIssues', 'Invoke-Issue $issue $lock', 'if (-not $MaxIssues) { Invoke-Closeouts }') $true
+
+
+# the one-line commands of run.md, run here against fakes
+$run = Get-Content -Raw (Join-Path $root 'commands\run.md')
+function Snippet([string]$marker) { ([regex]::Matches($run, '`([^`\r\n]+)`') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_.Contains($marker) } | Select-Object -First 1) -creplace '(?<!\w)N(?!\w)', '7' -replace '\$\{CLAUDE_PLUGIN_ROOT\}', $root }
+$rt = Join-Path $env:TEMP "wf-run-$PID"; New-Item -ItemType Directory "$rt\bin", "$rt\bare", "$rt\own\.claude" -Force | Out-Null; Set-Content "$rt\own\.claude\settings.json" '{}'
+Set-Content "$rt\bin\gh.ps1" 'Get-Content (Join-Path $PSScriptRoot $(if ($args[0] -eq "issue") { "issues.json" } else { "ms.json" }))'   # a .cmd fake would split the API URL at its &
+Set-Content "$rt\bin\issues.json" '[{"number":1,"body":"","milestone":{"number":1,"title":"M"}},{"number":2,"body":"","milestone":{"number":1,"title":"M"}},{"number":3,"body":"Depends on #1","milestone":{"number":1,"title":"M"}},{"number":4,"body":"","milestone":null}]'
+Set-Content "$rt\bin\ms.json" '[{"number":1,"title":"M"}]'
+$pick = (Snippet 'next-issue.ps1') -replace '<cwd>', $PSScriptRoot
+$oldPath = $env:PATH; $env:PATH = "$rt\bin;$env:PATH"
+$picked = @($pick.Replace(" -Milestone 'M' -Exclude 1,2", ' -Exclude 1'), $pick, $pick.Replace(" -Milestone 'M'", '') | ForEach-Object { "$(Invoke-Expression $_)" })
+$env:PATH = $oldPath
+Check 'run command: picks skip excluded issues and wait for dependencies' ($picked -join '|') '2||4'
+function gh { if ("$args" -match '^pr list') { return $global:mergedPr }; $global:views++; if ("$args" -match '-q \.body') { $global:body -split "`n" } else { ConvertTo-Json -Compress -Depth 4 @{ comments = @($global:comments | ForEach-Object { @{ body = $_ } }) } } }
+$pre = [scriptblock]::Create((Snippet 'gh pr list --head'))
+$global:mergedPr = '9'; $global:views = 0; $global:comments = @('BLOCKED: external: x')
+Check 'run command: a merged issue-N PR is delivered, nothing else read' "$(& $pre)|$global:views" 'merged #9|0'
+$global:mergedPr = $null
+foreach ($c in @(@(@('BLOCKED: external: x', 'Parked: y'), 'BLOCKED: external: x'), @(@('BLOCKED: external: x', 'Unblocked: z'), ''), @(@('BLOCKED: external: x', 'Unblocked: z', 'BLOCKED: external: y', 'see BLOCKED: external: z'), 'BLOCKED: external: y'), @(@(), ''))) {
+    $global:comments = $c[0]
+    Check "run command: of $($c[0].Count) comments, the open blocker is '$($c[1])'" (& $pre) $c[1]
+}
+$route = [scriptblock]::Create((Snippet 'gates.ps1'))
+$ac = "`n### Acceptance criteria`n`n- [ ] x"
+$routes = @("### Type`n`nInvestigation`n`n### Size`n`nSmall$ac", "### Size`n`nLarge$ac", "### Size`n`ninvestigation$ac", "### Size`n`nmedium$ac", "no size$ac", "### Size`n`nStandard`n", "### Size`n`nSmall$ac", "### Size`n`nStandard$ac") |
+    ForEach-Object { $global:body = $_; & $route }
+Check 'run command: only a small or standard issue with criteria goes to /issue' ($routes -join ',') 'runner,runner,runner,runner,runner,runner,issue,issue'
+Remove-Item function:gh
+$launch = [scriptblock]::Create(((Snippet 'claude -p') -replace '<logs>', $rt -replace '<stamp>', 's'))
+function claude { $global:launched = "$args" }
+$enc = [Console]::OutputEncoding
+$got = foreach ($d in 'bare', 'own') { Push-Location "$rt\$d"; & $launch; Pop-Location; $global:launched.Trim() }
+[Console]::OutputEncoding = $enc; Remove-Item function:claude
+$both = "-p /ai-workflow:issue 7 --permission-mode bypassPermissions --setting-sources project --plugin-dir $root --no-chrome --output-format stream-json --verbose"
+$lean = [regex]::Match((Get-Content -Raw (Join-Path $scripts 'lib.ps1')), '--tools ([\w,]+)').Groups[1].Value
+Check 'run command: a nested session without project settings is lean, plus Agent and PowerShell' $got[0] "$both --strict-mcp-config --tools $lean,Agent,PowerShell"
+Check 'run command: a project with its own settings keeps its tools, never the user level' $got[1] $both
+$classify = Snippet '"type":"result"'
+$kinds = foreach ($l in '{"type":"system"}', '{"type":"result","is_error":true,"result":"API Error: 529"}', '{"type":"result","is_error":false,"result":"merged PR #5"}') {
+    Set-Content "$rt\c.jsonl" $l; & ([scriptblock]::Create($classify.Replace('<log>', "$rt\c.jsonl")))
+}
+Check 'run command: no result or an error result is retried, else the report' ($kinds -join '|') 'retry|retry|merged PR #5'
+Remove-Item $rt -Recurse -Force
+Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'gates.ps1', 'claude -p') $true
+Check 'run command: retry, close-out and every summary result are named' ((@('fewer than 3', 'Start-Sleep 900', '60 relaunches', 'precheck again', '-MaxIssues 0', '-CloseoutRounds 0', 'merged PR #P', 'already merged', 'blocked external', 'parked', 'held by another session', 'split into', 'investigated, closed', 'waiting on #', 'not launched: limit', 'show the error line and stop') | Where-Object { -not $run.Contains($_) }) -join ',') ''
+Check 'run command: never merges or releases' ($run -match 'gate\.ps1|gh pr merge|claim\.ps1') $false
 
 # --- markdown: no control character but a leading tab, LF and CR-LF (#67: a tool turned \t, \a, \r into them) ---
 $ctrl = '(?m)^\t*[^\t\r\n]+\t|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'

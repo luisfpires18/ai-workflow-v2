@@ -1,22 +1,25 @@
 ---
-description: Run the autonomous issue loop on this repository (all open milestones, or one)
+description: Complete a milestone (or all open issues) of this repository with nested sessions, one per issue
 argument-hint: "[milestone number or title] [max issues]"
 ---
 
-Start the ai-workflow runner on the repository in the current working directory. You are only the launcher: the script does the work in fresh processes. Do not implement, review or merge any issue yourself, in this session or in subagents.
+You are the orchestrator of a run. Each ready issue gets its own nested process, up to 3 at once. Never do issue work, review or merge yourself, in this session or in subagents, and never ask the owner a question.
 
-Arguments given: `$ARGUMENTS`
-- First, if present: the milestone (number or title). Absent: all open milestones.
-- Second, if present and a number: the most issues to work this run.
+Arguments given: `$ARGUMENTS`. First, if present: the milestone (number or title); absent: every open issue. Second, if a number: the most issues to launch (default 100). Below, `N` is an issue, `M` the milestone, `<cwd>` the repository (the current directory), `<logs>` is `$env:LOCALAPPDATA\ai-workflow\logs\<name of the cwd folder>`, and `<stamp>` is the current time from `Get-Date -Format yyyyMMdd-HHmmss`, never made up. Run every command with the PowerShell tool; no variable survives between calls, so write paths out. Processes started here run with `bypassPermissions` in this repository.
 
-Run this in the background with the PowerShell tool (it can take hours), adding `-Milestone` and `-MaxIssues` only when given:
-
-```
-powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scripts/run.ps1" -Repo "<current working directory>" -Milestone "<milestone>" -MaxIssues <n>
-```
-
-Before starting, tell the user in one line what will run and on which repository. Agents started by the script run with `bypassPermissions` in that repository.
-
-While it runs, watch its output file with the Monitor tool, and re-arm the monitor when it expires. The script prints one line per event (`STARTING #650 OF M5 - title...`, `SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: NEED CHANGES`). Pass each new line on as it is, with nothing added, and write nothing when there are no new lines.
-
-When the script exits, stop the monitor and report from its output: one table (issue, size, result, reason if parked), then milestones that got a report, and where the logs are. If it fails to start (no GitHub remote, uncommitted changes, missing `gh` or `claude`), show the error line and stop; do not work around it.
+1. Create `<logs>` before any launch: `New-Item -ItemType Directory -Force '<logs>'`. The scope is `gh issue list --state open --limit 500 --json number,title,milestone`, kept to `M` by number, full title or leading code (`M1`, not `M1.1`). Print one line: scope, count, repository. If this list or the first launch fails (no GitHub remote, missing `gh` or `claude`), show the error line and stop; do not work around it.
+2. While fewer than 3 issues run and fewer than the maximum were launched, pick the next one: `powershell -NoProfile -ExecutionPolicy Bypass -Command "& '${CLAUDE_PLUGIN_ROOT}/scripts/next-issue.ps1' -Repo '<cwd>' -Milestone 'M' -Exclude 1,2"`. `-Exclude` lists every issue already decided in this run, running ones included; leave it out while there is none, and `-Milestone` when there is none. Nothing printed: no issue is ready. Then, for the pick, the precheck:
+   `$m = gh pr list --head issue-N --state merged --json number -q '.[0].number'; if ($m) { "merged #$m" } else { $b = @((gh issue view N --json comments | ConvertFrom-Json).comments.body) -match '^(BLOCKED: external:|Unblocked:)'; if ($b -and $b[-1] -like 'BLOCKED*') { $b[-1] } }`
+   - `merged #P`: if the issue is open, `gh issue close N --comment "Delivered by #P"`. Result `already merged`, no launch.
+   - A `BLOCKED:` line: check its unblock condition with gh or the shell, read-only. If it holds, comment `Unblocked: <evidence>` and go on. If not, or you cannot tell: result `blocked external: <condition>`, no launch.
+3. Route: `. '${CLAUDE_PLUGIN_ROOT}/scripts/gates.ps1'; $t = (gh issue view N --json body -q .body) -join [char]10; if ((Get-BodyField $t 'Type') -notmatch 'investigation' -and (Get-BodyField $t 'Size') -match '^(small|standard)$' -and (Test-HasCriteria $t)) { 'issue' } else { 'runner' }`
+   Launch with `run_in_background: true` and `timeout: 7200000`.
+   - `issue`: `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $f = if (Test-Path .claude\settings.json) { @() } else { '--strict-mcp-config', '--tools', 'Bash,Read,Edit,Write,Grep,Glob,Agent,PowerShell' }; claude -p '/ai-workflow:issue N' --permission-mode bypassPermissions --setting-sources project --plugin-dir '${CLAUDE_PLUGIN_ROOT}' --no-chrome --output-format stream-json --verbose @f 2>&1 | Out-File -Encoding utf8 '<logs>\session-N-<stamp>.jsonl'`
+   - `runner` (investigation, large, unsized, or no criteria: it triages, splits or parks): `powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scripts/run.ps1" -Repo "<cwd>" -Issue N > "<logs>\runner-N-<stamp>.log" 2>&1`
+4. When a task ends, find its result; GitHub counts before the log. A merged `issue-N` PR: `merged PR #P` (close the issue if still open). Else, if the precheck prints a `BLOCKED:` line: `blocked external: <condition>`. Else:
+   - A `.jsonl` log: `$r = @(Get-Content '<log>' -Encoding UTF8) -like '{"type":"result"*' | Select-Object -Last 1; if (-not $r -or ($r | ConvertFrom-Json).is_error) { 'retry' } else { ($r | ConvertFrom-Json).result }`. A printed report: `held by another session` if it says so, else `stopped: <what is left open, in one line>`.
+   - A runner log: `#N PARKED: <r>` gives `parked: <r>`; `IS RUNNING IN ANOTHER SESSION` gives `held by another session`; issue closed with open or closed issues holding `Part of #N`: `split into #a, #b`; closed otherwise: `investigated, closed`; `still failing after` gives `interrupted`. Anything else (killed at 2 hours, no last line): `retry`.
+   - `retry`: the issue keeps its slot. Run `Start-Sleep 900` in the background, then the precheck again, and only if it prints nothing, the same launch with a new `<stamp>`. After 60 relaunches: `interrupted`.
+   Then go back to step 2: split children and defect issues are open issues like any other.
+5. When nothing runs and step 2 picks nothing, check finished milestones, in the background with the same timeout: `powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/scripts/run.ps1" -Repo "<cwd>" -Milestone "M" -MaxIssues 0 > "<logs>\runner-closeout-<stamp>.log" 2>&1` (no `-Milestone` when there is none). A milestone that already has 3 `CHECKING MILESTONE '<title>'` lines in this run's close-out logs gets, before that, `-Milestone <number> -MaxIssues 0 -CloseoutRounds 0`, which files its report for the owner. If the log has a `CHECKING MILESTONE` line, go back to step 2: it may have filed defects.
+6. Final message: one line per issue in the scope, the decided ones and the split children, sorted: `#N <title>: <result>`. Never launched: `waiting on #D` (its first open dependency, with `(<D's result>)` if D was decided) or `not launched: limit`. Then one line per milestone checked (`report #R`, `defects filed` or `owner report after 3 rounds`), then `<logs>`. Nothing else.

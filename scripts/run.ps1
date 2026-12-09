@@ -57,7 +57,7 @@ function Invoke-Closeouts {
             if (-not (Test-MilestoneDone $m.number) -or @(gh issue list --state all --milestone $m.title --limit 1000 --json title -q '.[].title') -contains $report) { continue }   # rechecked under the lock
             $closeouts[$m.number] = 1 + [int]$closeouts[$m.number]
             if ($closeouts[$m.number] -gt $CloseoutRounds) {
-                $n = gh issue create --milestone $m.title --title $report --body "The full-suite check still finds defects after $CloseoutRounds rounds. Owner: please look."
+                $n = gh issue create --milestone $m.title --title $report --body "The full-suite check still finds defects after its last round. Owner: please look."
                 gh issue close ($n -split '/')[-1] | Out-Null
                 continue
             }
@@ -133,4 +133,5 @@ try {
         if (-not $lock) { Say "#$issue IS RUNNING IN ANOTHER SESSION. SKIPPED."; $n--; if ($Only) { break }; continue }
         Invoke-Issue $issue $lock
     }
+    if (-not $MaxIssues) { Invoke-Closeouts }   # -MaxIssues 0: close-out only (/run)
 } finally { Pop-Location }

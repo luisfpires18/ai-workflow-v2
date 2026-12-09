@@ -2,7 +2,7 @@
 
 You write GitHub milestones and issues. A script loop implements, reviews, merges and closes them.
 
-There is no master session. `scripts/run.ps1` starts a fresh, lean agent process for every step (about 8k tokens at start: no user CLAUDE.md, plugins, hooks, skills or MCP servers), so context never builds up and nothing asks for permission.
+No session does the work itself. `scripts/run.ps1` starts a fresh, lean agent process for every step (about 8k tokens at start: no user CLAUDE.md, plugins, hooks, skills or MCP servers), so context never builds up and nothing asks for permission.
 
 ## Flow
 
@@ -95,7 +95,14 @@ Needs `gh` (logged in), `git`, `claude`, and `ffmpeg` for visual evidence. Optio
 .\scripts\run.ps1 -Repo F:\path\to\target-repo -Milestone "v1.0"
 ```
 
-From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues), The session only launches the script and passes on its progress lines (`SONNET IS IMPLEMENTING...`, `CODEX REVIEW DONE: ACCEPTED`). `/ai-workflow:issue 324` works one issue itself: it claims it, picks a depth from the issue, runs the phases with the role agents and merges through `gate.ps1`.
+From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues; no argument: every open issue). `/ai-workflow:issue 324` works one issue itself: it claims it, picks a depth from the issue, runs the phases with the role agents and merges through `gate.ps1`.
+
+`/ai-workflow:run` works up to 3 ready issues at once, each in its own nested process, and ends with one line per issue:
+
+- A small or standard issue with acceptance criteria gets `claude -p "/ai-workflow:issue N"`: no user settings, plugins or MCP servers, this plugin and its hooks only (a project with its own `.claude/settings.json` adds what that enables). Any other issue gets `run.ps1 -Issue N`, which triages, investigates, splits or parks it.
+- An issue waits until the issues it depends on are closed. A `BLOCKED: external:` issue is skipped and its condition checked again on every run; the others go on.
+- A session that dies or hits a usage limit is started again after 15 minutes. Run `/ai-workflow:run` again after an interruption: it continues each branch. An issue with a merged `issue-N` PR is closed, never redone, so file a new issue instead of reopening one.
+- Finished milestones get the close-out (`run.ps1 -MaxIssues 0`).
 
 One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`. `-Size` overrides the issue's size for that run; risk always comes from the issue.
 
@@ -121,11 +128,11 @@ claude plugin install ai-workflow@ai-workflow
 ```
 
 The plugin also holds eight role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`, `visual-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
-The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `/ai-workflow:run` and `run.ps1` still launch the runner.
+The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `run.ps1` still works as a script on its own, without the role agents.
 Run end to end on 2026-12-09: #67 (Light), #68 (Default), #69 (external); evidence on #13.
 `.\tests\agents-smoke.ps1` runs each agent and model on the real CLI (spends usage); `.\tests\run-tests.ps1` checks the files offline.
 
-After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. Runner sessions do not load plugin hooks.
+After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. `run.ps1` sessions do not load plugin hooks.
 
 ## Security
 
