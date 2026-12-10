@@ -94,6 +94,7 @@ Remove-Item "$source\u.txt"; G $source 'checkout -q master'
 G $source 'checkout -q issue-20'
 $lock = Lock-Work 'issue-20'; $why = Enter-Worktree 'issue-20'; Exit-Worktree $lock
 Check 'enter: a branch checked out in the owner folder parks the issue' ($why -match 'cannot be checked out') $true
+foreach ($bad in 'a b', 'a;b', 'a&b', '..\x', 'a/b') { $r = try { Enter-Worktree $bad; 'accepted' } catch { 'refused' }; Check "enter: key '$bad' is refused" $r 'refused' }
 G $source 'checkout -q master'
 
 # --- an orphan agent of a dead session is killed ---

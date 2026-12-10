@@ -10,6 +10,11 @@ function Check([string]$name, $actual, $expected) {
     else { Write-Host "FAIL ${name}: got '$actual', expected '$expected'"; $script:fail++ }
 }
 
+# --- Invoke-Claude refuses a model or effort the command line would misread (the throw comes before any agent starts) ---
+foreach ($bad in @('opus&calc', 'opus|x', 'a b', 'x"y', '%PATH%')) { $r = try { Invoke-Claude 'p' "$env:TEMP\none.log" $bad; 'accepted' } catch { 'refused' }; Check "claude: model '$bad' is refused" $r 'refused' }
+$r = try { Invoke-Claude 'p' "$env:TEMP\none.log" 'opus' @() -Effort 'high&x'; 'accepted' } catch { 'refused' }; Check 'claude: effort with a metacharacter is refused' $r 'refused'
+foreach ($ok in 'opus', 'claude-sonnet-4-5', 'high', 'xhigh') { Check "claude: '$ok' passes the check" ("$ok" -match '[&|<>^%"\s]') $false }
+
 # --- next-issue.ps1 against a fake gh ---
 $global:issuesJson = ''
 $global:milestonesJson = '[{"number":1,"title":"Later","due_on":"2027-02-01T00:00:00Z"},{"number":2,"title":"Sooner","due_on":"2027-01-01T00:00:00Z"}]'
