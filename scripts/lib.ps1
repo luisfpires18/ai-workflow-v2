@@ -71,7 +71,7 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
-    if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+    if ("$model$Effort" -match '[&|<>^%"\s]') { throw "Bad model or effort: $model $Effort" }; if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
         if ($code -eq -1) { Say "$("$model".ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
