@@ -74,14 +74,14 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
     if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
     for ($try = 0; $try -le $MaxRetries; $try++) {
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
-        if ($code -eq -1) { Say "$($model.ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
+        if ($code -eq -1) { Say "$("$model".ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
         if ($code -eq 0 -and -not (Test-LimitHit $log)) {
-            if ($Step[1]) { Say "$($model.ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
+            if ($Step[1]) { Say "$("$model".ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
             return $code
         }
         if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus') -replace ' --effort \S+', ' --effort xhigh'; $try--; continue }
         if ($try -lt $MaxRetries) {
-            Say "$($model.ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
+            Say "$("$model".ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
             Start-Sleep -Seconds ($RetryWaitMin * 60)
         }
     }
