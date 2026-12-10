@@ -75,6 +75,10 @@ Check 'exit: dirty detached folder is kept' "$(Test-Path "$source-milestone-1\m.
 function gh { $global:LASTEXITCODE = 0; 'master' }
 G $source 'push -q origin HEAD:refs/heads/feature/dev'
 Check 'target: no dev, the default branch, a feature/dev branch is not it' (Get-Target) 'master'
+G $source 'commit -q --allow-empty -m ahead'; G $source 'push -q origin HEAD:refs/heads/master'; G $source 'reset -q --hard HEAD~1'
+$default = Get-Target; $lock = Lock-Work 'issue-90'
+Check 'enter: without dev, the issue branch starts from origin/<default>, not the local one' "$(Enter-Worktree 'issue-90')|$(git symbolic-ref --short HEAD)|$(git rev-parse HEAD)|$((git rev-parse HEAD) -ne (git rev-parse master))" "|issue-90|$(G $source 'rev-parse origin/master')|True"
+Exit-Worktree $lock
 G $source 'commit -q --allow-empty -m d'; G $source 'push -q origin HEAD:refs/heads/dev'; G $source 'reset -q --hard HEAD~1'; G $source 'fetch -q origin'
 Check 'target: dev on origin' (Get-Target) 'dev'
 $default = Get-Target; $lock = Lock-Work 'issue-91'
