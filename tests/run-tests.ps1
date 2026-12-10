@@ -197,6 +197,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
     $global:states = -split $c[0]
     Check "milestone done: '$($c[0])'" (Test-MilestoneDone 1) $c[1]
 }
+Remove-Item function:gh
 
 # --- run.ps1 parses ---
 $errs = $null
@@ -236,6 +237,7 @@ Check 'plan phase: a planner that asks a human parks the issue' ([bool](Invoke-P
 Remove-Item "$pb-plan1.log"
 function gh { $global:calls += "$args" }; $global:calls = @()
 Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
+Remove-Item function:gh
 
 # --- worktrees, locks, resume ---
 . (Join-Path $PSScriptRoot 'worktree-tests.ps1')
@@ -282,9 +284,9 @@ foreach ($a in $agents) {
     Check "agents: $n name and model" ("$([regex]::Match($fm, '(?m)^name: (.+?)\r?$').Groups[1].Value)|$([regex]::Match($fm, '(?m)^model: (.+?)\r?$').Groups[1].Value)") "$n|$($a[1])"
     Check "agents: $n description ends as the diagram says" ($desc.EndsWith($a[2], [StringComparison]::Ordinal) -and ($desc -cnotmatch "Models: [^.]*\b($advisorNames)\b")) $true
     Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
-    Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
+    Check "agents: $n line 1 names it and points to rules.md" ($text -cmatch ('(?m)^---\r?\n(?:.*\r?\n)*?---\r?\n' + [regex]::Escape("You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") + '\r?$')) $true
     if ($a[3]) { Check "agents: $n names its verdict only as the rule's words" ($text -cmatch '\bACCEPTED\b' -and $text -cmatch '\bNEED CHANGES\b' -and $text -notmatch '\bneeds changes\b' -and $text -cnotmatch '\baccepted\b') $true }
-    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:|BLOCKED:')) 0
+    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, [Math]::Min(40, $_.Length))) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:|BLOCKED:')) 0
 }
 
 # toolkit: agents that run or validate asset, image and audio work read API.md and report PASS/WAIT/FAIL, only for a repo that pins Tools/*.ref
@@ -367,7 +369,7 @@ $enc = [Console]::OutputEncoding
 $got = foreach ($d in 'bare', 'own') { Push-Location "$rt\$d"; & $launch; Pop-Location; $global:launched.Trim() }
 [Console]::OutputEncoding = $enc; Remove-Item function:claude
 $both = "-p /ai-workflow:issue 7 --permission-mode bypassPermissions --setting-sources project --plugin-dir $root --no-chrome --output-format stream-json --verbose"
-$lean = [regex]::Match((Get-Content -Raw (Join-Path $scripts 'lib.ps1')), '--tools ([\w,]+)').Groups[1].Value
+$lean = 'Bash,Read,Edit,Write,Grep,Glob'
 Check 'run command: a nested session without project settings is lean, plus Agent and PowerShell' $got[0] "$both --strict-mcp-config --tools $lean,Agent,PowerShell"
 Check 'run command: a project with its own settings keeps its tools, never the user level' $got[1] $both
 $classify = Snippet '"type":"result"'
