@@ -48,15 +48,8 @@ Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the 
 
 For criteria about something to see or hear (UI, gameplay, animation, movement, assets, audio). Required when triage does not answer `EVIDENCE: none` (no answer counts as required), or when the PR lists evidence. Nothing in the issue or PR switches it off.
 
-The implementer lists it in the PR body:
+The implementer lists it in the PR body under `## Evidence`; the manifest format is in [prompts/implement-issue.md](prompts/implement-issue.md) (the agent's own copy: [agents/implementer.md](agents/implementer.md)).
 
-```
-## Evidence
-Head: <commit sha of the capture>
-- <ref> | <criterion> | <visual|audio|timing> | <seconds, e.g. 0.4-0.9, 2.0-2.5>
-```
-
-- `<ref>`: a file the PR adds, a GitHub release asset URL (any repository), a file under `.evidence/issue-<N>/` in the issue's worktree (never committed), or `check:<test name>` (`audio` and `timing` only: a `visual` item needs an image or video).
 - The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence **parks** the issue. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
 - Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
 - `audio` and `timing` (smoothness too) are never judged from frames. They need `check:<name>`: a line of this round's `.ai/checks.sh` or CI run log must report that test as passed (`ok`, `PASS`, a tick), and the reviewer must confirm the test asserts the property. Otherwise the issue parks.
