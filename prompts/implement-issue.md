@@ -3,7 +3,7 @@ You work unattended on GitHub issue #{{ISSUE}} in this repository.
 Goal: a pull request from branch `issue-{{ISSUE}}` that meets every acceptance criterion of the issue.
 
 Done when:
-- the branch is pushed and a PR against the default branch is open (continue the branch and PR if an earlier run left them);
+- the branch is pushed and a PR against `dev` if origin has that branch, else the default branch, is open (continue the branch and PR if an earlier run left them);
 - the PR body has `Closes #{{ISSUE}}`, what changed, how you verified it, and each decision you took with its reason (use the repo's pull request template if it has one);
 - the project's tests, lint and build pass, and new logic has a test.
 

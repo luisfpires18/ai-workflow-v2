@@ -424,10 +424,10 @@ Check 'check snapshot: an edit to an ignored file shows' ((Snap) -ceq $s1) $fals
 
 function CleanLine([string]$marker) { [scriptblock]::Create(((Snippet $marker $clean) -replace '(?<![\w$])W(?!\w)', $r -replace '<default>', 'master')) }
 git -C $r checkout -qf -B issue-7 $a; Set-Content "$r\b.txt" local; git -C $r add -A; git -C $r commit -qm local; Set-Content "$r\a.txt" dirty; Set-Content "$r\u.txt" x
-$out = & (CleanLine 'ls-remote')
+$out = & (CleanLine 'ls-remote --exit-code')
 Check 'cleanup baseline: origin/issue-N, local commits and leftovers dropped, ignored files kept' "$out|$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)|$(Get-Content "$r\logs\keep.txt")" "BASELINE: origin/issue-7|$a||changed"
 git -C $r push -q origin --delete issue-7; git -C $r commit -qm B --allow-empty
-$out = & (CleanLine 'ls-remote')
+$out = & (CleanLine 'ls-remote --exit-code')
 Check 'cleanup baseline: no remote branch, the default branch' "$out|$(git -C $r rev-parse HEAD)" "BASELINE: origin/master|$a"
 $s = $a; Set-Content "$r\a.txt" step; git -C $r add -A; Set-Content "$r\u.txt" x; git -C $r commit -qm step; New-Item -ItemType Directory "$r\n" | Out-Null; Set-Content "$r\n\u.txt" x
 & (CleanLine 'reset --hard $s')
