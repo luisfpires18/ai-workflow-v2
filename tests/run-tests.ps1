@@ -303,6 +303,8 @@ Check 'toolkit: the runner prompt carries the same implementer line'(@(Get-Conte
 
 # --- command: /ai-workflow:issue runs the phases itself with the role agents ---
 $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
+$rungs = [regex]::Matches($cmd, '`(codex|agy) ([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
+Check 'issue command: advisor rungs are rungs of the review.ps1 ladder' ($rungs.Count -eq 4 -and -not @($rungs | Where-Object { $review -notmatch "$($_.Groups[1].Value) = '$([regex]::Escape($_.Groups[2].Value))'" })) $true
 $phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
 $at = @($phases | ForEach-Object { [regex]::Match($cmd, "(?m)^\d+\. $([regex]::Escape($_))\b").Index })
 Check 'issue command: the phases are numbered steps, in order' ((@($at | Where-Object { $_ -gt 0 }).Count -eq $phases.Count) -and (($at | Sort-Object) -join ',') -eq ($at -join ',')) $true
