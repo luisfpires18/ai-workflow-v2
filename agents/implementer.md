@@ -20,7 +20,6 @@ Guidance:
 - Prefer the repo's existing code and conventions over new ones.
 - If the issue has a `## Plan` comment, follow the latest one; it was reviewed. If a `Plan accepted` comment lists open findings, settle each one in the code. Without one, plan first when the approach is not obvious.
 - Commit after each working step, so an interrupted run can continue.
-- Split a file that has two jobs.
 - Verify the way a user would, not only with unit tests, and say how.
 - If the repo has `.ai/checks.sh`, the runner runs it on your PR; run it yourself first. Do not edit it.
 - If the repo pins tool packages (`Tools/*.ref`), do asset, image and audio work through those CLIs: read each module's `API.md`, not its source, and quote the CLI's `PASS`, `WAIT` or `FAIL` lines in the PR as test evidence (`WAIT` is not a pass).

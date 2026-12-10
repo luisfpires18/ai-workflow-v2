@@ -27,7 +27,7 @@ function Stop-Orphan([string]$name = 'runner-agent.pid') {
 }
 # Works in <source>-<key>, made if missing and reused with its leftovers otherwise. An issue key continues its branch.
 # Returns '' or the reason to park. After Push-Location it never throws.
-function Enter-Worktree([string]$key) {
+function Enter-Worktree([ValidatePattern('^[\w.-]+$')][string]$key) {
     $script:Repo = "$source-$key"; git -C $source worktree prune
     if (-not (Test-Path $Repo)) { git -C $source worktree add -q --detach $Repo "origin/$default"; if ($LASTEXITCODE -ne 0) { throw "Cannot create the worktree at $Repo" } }
     Stop-Orphan; Push-Location $Repo; $script:Repo = (Get-Location).Path

@@ -94,6 +94,7 @@ Remove-Item "$source\u.txt"; G $source 'checkout -q master'
 G $source 'checkout -q issue-20'
 $lock = Lock-Work 'issue-20'; $why = Enter-Worktree 'issue-20'; Exit-Worktree $lock
 Check 'enter: a branch checked out in the owner folder parks the issue' ($why -match 'cannot be checked out') $true
+foreach ($bad in 'a b', 'a;b', 'a&b', '..\x', 'a/b') { $r = try { Enter-Worktree $bad; 'accepted' } catch { 'refused' }; Check "enter: key '$bad' is refused" $r 'refused' }
 G $source 'checkout -q master'
 
 # --- an orphan agent of a dead session is killed ---
@@ -150,6 +151,19 @@ foreach ($c in @(@{ pr = ''; after = 'OPEN'; want = 'False|park' }, @{ pr = '7';
     $global:calls = @(); $global:pr = $c.pr; $global:after = $c.after; $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
     Invoke-Issue 41 (Lock-Work 'issue-41')
     Check "metrics: an implementation with PR '$($c.pr)' and the issue $($c.after) counts as ok" "$((Get-Content -Raw "$spool\impl$PID.accept.json" -ErrorAction SilentlyContinue | ConvertFrom-Json).ok)|$($global:calls -join ',')" $c.want
+    Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
+}
+# run loop paths: the stub session writes its log line and returns its exit code
+function Invoke-PrLoop { $global:calls += 'prloop'; '' }
+function Invoke-Claude { param($p, $log) $global:runs++; if ($global:line) { Set-Content $log $global:line }; $global:code }
+foreach ($c in @(
+        @{ n = 'needs-human RESULT parks'; line = 'RESULT: needs-human'; code = 0; pr = '';  want = '2|park' },
+        @{ n = 'timed out twice: retried once, then parks'; line = ''; code = -1; pr = ''; want = '3|park' },
+        @{ n = 'done run with a PR reaches the PR step'; line = 'RESULT: done'; code = 0; pr = '7'; want = '2|prloop' })) {   # runs: one triage, then the implementation
+    $global:runs = 0; $global:calls = @(); $global:pr = $c.pr; $global:line = $c.line; $global:code = $c.code; $global:after = 'OPEN'
+    $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
+    Invoke-Issue 42 (Lock-Work 'issue-42')
+    Check "run loop: $($c.n)" "$global:runs|$($global:calls -join ',')" $c.want
     Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
 }
 $script:mx = $null; $ForceSize = ''; Remove-Item function:Exit-Worktree, function:Get-Prompt, function:Invoke-PrLoop

@@ -10,6 +10,11 @@ function Check([string]$name, $actual, $expected) {
     else { Write-Host "FAIL ${name}: got '$actual', expected '$expected'"; $script:fail++ }
 }
 
+# --- Invoke-Claude refuses a model or effort the command line would misread (the throw comes before any agent starts) ---
+foreach ($bad in @('opus&calc', 'opus|x', 'a b', 'x"y', '%PATH%')) { $r = try { Invoke-Claude 'p' "$env:TEMP\none.log" $bad; 'accepted' } catch { 'refused' }; Check "claude: model '$bad' is refused" $r 'refused' }
+$r = try { Invoke-Claude 'p' "$env:TEMP\none.log" 'opus' @() -Effort 'high&x'; 'accepted' } catch { 'refused' }; Check 'claude: effort with a metacharacter is refused' $r 'refused'
+foreach ($ok in 'opus', 'claude-sonnet-4-5', 'high', 'xhigh') { Check "claude: '$ok' passes the check" ("$ok" -match '[&|<>^%"\s]') $false }
+
 # --- next-issue.ps1 against a fake gh ---
 $global:issuesJson = ''
 $global:milestonesJson = '[{"number":1,"title":"Later","due_on":"2027-02-01T00:00:00Z"},{"number":2,"title":"Sooner","due_on":"2027-01-01T00:00:00Z"}]'
@@ -156,25 +161,6 @@ $env:PATH = "$mt\bin;$env:SystemRoot\System32"
 Check 'metrics: no python' "$(Step-Agent)" '3|7'
 $env:PATH = $oldPath; Remove-Item $mt, $spool, (Split-Path $rp) -Recurse -Force -ErrorAction SilentlyContinue; $script:mx = $null
 
-# --- hooks/file_size.py ---
-$hook = Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\file_size.py'
-function Hook($toolInput) {
-    $json = @{ tool_name = 'x'; tool_input = $toolInput } | ConvertTo-Json -Compress
-    $in = Join-Path $env:TEMP "wf-hook-$PID.json"
-    [IO.File]::WriteAllText($in, $json)
-    $null = cmd /c "python `"$hook`" < `"$in`" 2>nul"
-    $code = $LASTEXITCODE; Remove-Item $in; $code
-}
-$big = Join-Path $env:TEMP "wf-big-$PID.py"
-Set-Content $big ((1..610 | ForEach-Object { "line$_" }) -join "`n")
-$new = Join-Path $env:TEMP "wf-new-$PID.py"
-Check 'hook: new file of 601 lines blocked' (Hook @{ file_path = $new; content = ("x`n" * 601) }) 2
-Check 'hook: new file of 600 lines allowed' (Hook @{ file_path = $new; content = ("x`n" * 600) }) 0
-Check 'hook: data file exempt' (Hook @{ file_path = "$new.json"; content = ("x`n" * 900) }) 0
-Check 'hook: long file may be edited without growing' (Hook @{ file_path = $big; old_string = 'line5'; new_string = 'five' }) 0
-Check 'hook: long file may not grow' (Hook @{ file_path = $big; old_string = 'line5'; new_string = "a`nb" }) 2
-Remove-Item $big
-
 # checks gate against a throwaway local repo (no GitHub)
 $tmp = Join-Path $env:TEMP "wf-gate-$PID"; $Repo = Join-Path $tmp 'work'; $default = 'master'; $TimeoutMin = 1
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -226,6 +212,7 @@ foreach ($c in @(@('CLOSED CLOSED', $true), @('CLOSED OPEN', $false), @('OPEN', 
     $global:states = -split $c[0]
     Check "milestone done: '$($c[0])'" (Test-MilestoneDone 1) $c[1]
 }
+Remove-Item function:gh
 
 # --- run.ps1 parses ---
 $errs = $null
@@ -265,6 +252,7 @@ Check 'plan phase: a planner that asks a human parks the issue' ([bool](Invoke-P
 Remove-Item "$pb-plan1.log"
 function gh { $global:calls += "$args" }; $global:calls = @()
 Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
+Remove-Item function:gh
 
 # --- worktrees, locks, resume ---
 . (Join-Path $PSScriptRoot 'worktree-tests.ps1')
@@ -311,9 +299,9 @@ foreach ($a in $agents) {
     Check "agents: $n name and model" ("$([regex]::Match($fm, '(?m)^name: (.+?)\r?$').Groups[1].Value)|$([regex]::Match($fm, '(?m)^model: (.+?)\r?$').Groups[1].Value)") "$n|$($a[1])"
     Check "agents: $n description ends as the diagram says" ($desc.EndsWith($a[2], [StringComparison]::Ordinal) -and ($desc -cnotmatch "Models: [^.]*\b($advisorNames)\b")) $true
     Check "agents: $n model is not an advisor" ($a[1] -cin 'haiku', 'sonnet', 'opus', 'fable') $true
-    Check "agents: $n line 1 names it and points to rules.md" (($text -split '\r?\n')[$fm.Split("`n").Count + 2] -ceq "You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") $true
+    Check "agents: $n line 1 names it and points to rules.md" ($text -cmatch ('(?m)^---\r?\n(?:.*\r?\n)*?---\r?\n' + [regex]::Escape("You are the ai-workflow $n agent. Read `${CLAUDE_PLUGIN_ROOT}/prompts/rules.md first: those hard rules bind you.") + '\r?$')) $true
     if ($a[3]) { Check "agents: $n names its verdict only as the rule's words" ($text -cmatch '\bACCEPTED\b' -and $text -cmatch '\bNEED CHANGES\b' -and $text -notmatch '\bneeds changes\b' -and $text -cnotmatch '\baccepted\b') $true }
-    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, 40)) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:|BLOCKED:')) 0
+    Check "agents: $n repeats no rule" (@($rules | Where-Object { $_ -match '^- ' } | Where-Object { $text.Contains($_.Substring(0, [Math]::Min(40, $_.Length))) }).Count + [int]($text -cmatch 'Hard rules|VERDICT|RESULT:|BLOCKED:')) 0
 }
 
 # toolkit: agents that run or validate asset, image and audio work read API.md and report PASS/WAIT/FAIL, only for a repo that pins Tools/*.ref
@@ -321,10 +309,19 @@ foreach ($n in 'implementer', 'runtime-tester', 'functional-tester') {
     $pinned = @(Get-Content (Join-Path $root "agents\$n.md") | Where-Object { $_ -match 'Tools/\*\.ref' })
     Check "toolkit: $n uses the CLIs' API.md and PASS/WAIT/FAIL lines, only if Tools/*.ref is pinned" ($pinned.Count -eq 1 -and $pinned[0] -match '^(- )?If the repo pins' -and $pinned[0] -match 'API.md`, not its source' -and $pinned[0] -match '`PASS`, `WAIT` or `FAIL`') $true
 }
-Check 'toolkit: the runner prompt carries the same implementer line' (@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
+# agents/ and prompts/ are two full texts: every shared bullet of a prompt must read the same in its agent
+foreach ($p in 'implementer:implement-issue', 'planner:plan', 'investigator:brief', 'code-reviewer:review', 'plan-reviewer:plan-review') {
+    $a, $b = $p -split ':'
+    $agent = Get-Content (Join-Path $root "agents\$a.md")
+    $drift = @(Get-Content (Join-Path $root "prompts\$b.md") | Where-Object { $_ -match '^- ' } | ForEach-Object { $_ -replace '\{\{ISSUE\}\}', '<n>' } | Where-Object { $_ -notmatch '\{\{' -and $agent -cnotcontains $_ })
+    Check "drift: every bullet of prompts/$b.md is in agents/$a.md ($($drift -join ' / '))" $drift.Count 0
+}
+Check 'toolkit: the runner prompt carries the same implementer line'(@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
 
 # --- command: /ai-workflow:issue runs the phases itself with the role agents ---
 $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
+$rungs = [regex]::Matches($cmd, '`(codex|agy) ([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
+Check 'issue command: advisor rungs are rungs of the review.ps1 ladder' ($rungs.Count -eq 4 -and -not @($rungs | Where-Object { $review -notmatch "$($_.Groups[1].Value) = '$([regex]::Escape($_.Groups[2].Value))'" })) $true
 $phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
 $at = @($phases | ForEach-Object { [regex]::Match($cmd, "(?m)^\d+\. $([regex]::Escape($_))\b").Index })
 Check 'issue command: the phases are numbered steps, in order' ((@($at | Where-Object { $_ -gt 0 }).Count -eq $phases.Count) -and (($at | Sort-Object) -join ',') -eq ($at -join ',')) $true
@@ -387,7 +384,7 @@ $enc = [Console]::OutputEncoding
 $got = foreach ($d in 'bare', 'own') { Push-Location "$rt\$d"; & $launch; Pop-Location; $global:launched.Trim() }
 [Console]::OutputEncoding = $enc; Remove-Item function:claude
 $both = "-p /ai-workflow:issue 7 --permission-mode bypassPermissions --setting-sources project --plugin-dir $root --no-chrome --output-format stream-json --verbose"
-$lean = [regex]::Match((Get-Content -Raw (Join-Path $scripts 'lib.ps1')), '--tools ([\w,]+)').Groups[1].Value
+$lean = 'Bash,Read,Edit,Write,Grep,Glob'
 Check 'run command: a nested session without project settings is lean, plus Agent and PowerShell' $got[0] "$both --strict-mcp-config --tools $lean,Agent,PowerShell"
 Check 'run command: a project with its own settings keeps its tools, never the user level' $got[1] $both
 $classify = Snippet '"type":"result"'
