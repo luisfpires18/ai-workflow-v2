@@ -14,6 +14,15 @@ function Start-Holder([string]$body, [string]$ready) {   # a second PowerShell t
 }
 Push-Location $source
 
+# --- a release starts the metrics ingest, and never depends on it ---
+$rp = "$env:LOCALAPPDATA\ai-analysis\record.py"; $calls = "$wt\calls.txt"; New-Item -ItemType Directory -Force (Split-Path $rp) | Out-Null
+Set-Content $rp "import sys; open(r'$calls', 'a').write(' '.join(sys.argv[1:]) + '\n')"
+Exit-Worktree (Lock-Work 'issue-3'); for ($i = 0; $i -lt 100 -and -not (Test-Path $calls); $i++) { Start-Sleep -Milliseconds 100 }
+Check 'metrics: a release starts an ingest and frees the lock' "$(Get-Content $calls)|$($null -ne ($l = Lock-Work 'issue-3'))" 'ingest|True'; Unlock-Work $l
+Remove-Item $calls; $held = Lock-Work 'issue-3'; $oldPath = $env:PATH; $env:PATH = Split-Path (Get-Command git).Source; Exit-Worktree $held; $env:PATH = $oldPath
+$l = Lock-Work 'issue-3'; Start-Sleep 5
+Check 'metrics: without python the lock is still freed, and nothing runs' "$($null -ne $l)|$(Test-Path $calls)" 'True|False'; Unlock-Work $l
+Remove-Item (Split-Path $rp) -Recurse -Force
 # --- lock contention and stale lock ---
 $a = Lock-Work 'issue-5'; $b = Lock-Work 'issue-5'; $c = Lock-Work 'issue-6'
 Check 'lock: a second holder of the same issue is refused' "$($null -eq $b)" 'True'

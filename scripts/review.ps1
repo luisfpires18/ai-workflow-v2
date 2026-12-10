@@ -35,7 +35,7 @@ function Get-Brief([int]$issue, [string]$issueText, [string]$logBase) {
         $log = "$logBase-brief-$tool.log"
         $null = Invoke-Reader $tool $prompt $log 'INVESTIGATING'
         if (-not (Test-Path $log)) { continue }
-        $m = [regex]::Matches("$(Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue)", '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1
+        $m = [regex]::Matches("$(Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue)", '(?ms)^BRIEF-START\s*$(.*?)^BRIEF-END\s*$') | Select-Object -Last 1; Save-Metric 'accept' @{ ok = [bool]($m -and $m.Groups[1].Value.Trim()) }
         if ($m -and $m.Groups[1].Value.Trim()) { Say "$($tool.ToUpper()) INVESTIGATION DONE. PROCEEDING NEXT STEP"; return $m.Groups[1].Value.Trim() }
         if (Test-LimitHit $log) { Say "$($tool.ToUpper()) OUT OF USAGE. TRYING THE NEXT TOOL." }
     }
@@ -64,10 +64,9 @@ function Invoke-Chain([string]$prompt, [string]$logBase, [string[]]$Rungs, [stri
                 'claude' { & { $MaxRetries = 0; try { $c = Invoke-Claude "$prompt`n`nEnd your final message with one line: ``RESULT: done``." $log $t[1] 'ADVISING' -ViewDir $Repo -Effort $t[2]; Save-Answer $c $log; $c } catch { if ("$_" -notmatch '^Claude still failing') { throw }; 1 } } }
             }
             if ($code -eq -1) { return @{ who = 'timeout' } }
-            if (Test-Path "$log.answer") {
-                $text = Get-Content -Raw -Encoding UTF8 "$log.answer"
-                if ("$text".Trim() -and (-not $Key -or (Get-Result "$log.answer" $Key))) { return @{ who = $r.name; text = $text } }
-            } elseif ((Test-LimitHit $log) -or (Test-LimitHit "$log.fable")) { $hit = $true; Say "$($r.name.ToUpper()) OUT OF USAGE. TRYING THE NEXT." }
+            $text = Get-Content -Raw -Encoding UTF8 "$log.answer" -ErrorAction SilentlyContinue; $ok = [bool]("$text".Trim() -and (-not $Key -or (Get-Result "$log.answer" $Key))); Save-Metric 'accept' @{ ok = $ok }
+            if ($ok) { return @{ who = $r.name; text = $text } }
+            if (-not (Test-Path "$log.answer") -and ((Test-LimitHit $log) -or (Test-LimitHit "$log.fable"))) { $hit = $true; Say "$($r.name.ToUpper()) OUT OF USAGE. TRYING THE NEXT." }
         }
         if (-not $hit -or $pass -ge $Retries) { break }
         Say "ALL OUT OF USAGE. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60)
@@ -91,7 +90,7 @@ function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$R
         if (-not $rung[$reviewer] -or -not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
         $log = "$logBase-$reviewer.log"; $model, $effort = $rung[$reviewer] -split ' '; $name = "$reviewer $($rung[$reviewer])".ToUpper()
         if ($reviewer -eq 'claude') { Save-Answer (Invoke-Claude $prompt $log $model $Step[0] -Effort $effort) $log } else { $null = Invoke-Reader $reviewer $prompt $log $Step[0] -Model $rung[$reviewer] }
-        $verdict = Get-Result "$log.answer" 'VERDICT'
+        $verdict = Get-Result "$log.answer" 'VERDICT'; Save-Metric 'accept' @{ ok = $verdict -in 'accept', 'minor', 'major' }
         if ($verdict -in 'accept', 'minor', 'major') { $got += @{ verdict = $verdict; name = $name.ToLower(); log = $log } }
         Say $(if ($verdict -eq 'accept') { "$name $($Step[1]) DONE: ACCEPTED" } elseif ($verdict -in 'minor', 'major') { "$name $($Step[1]) DONE: NEED CHANGES ($($verdict.ToUpper()))" }
             elseif (Test-LimitHit $log) { "$name OUT OF USAGE. GOING ON WITHOUT IT." } else { "$name GAVE NO VERDICT. GOING ON WITHOUT IT." })
@@ -172,7 +171,7 @@ function Get-VisualReview($items, [string]$dir, [string]$issueText, [string]$log
         if ($installed -notcontains $name) { continue }
         if ($name -eq 'claude') { Save-Answer (Invoke-Claude $prompt $r.log 'opus' 'REVIEWING THE EVIDENCE' -ViewDir $dir -Effort $(if ($Final) { 'xhigh' })) $r.log }
         else { $null = Invoke-Reader $name $prompt $r.log 'REVIEWING THE EVIDENCE' $dir $images }
-        $r.verdict = Get-VisualVerdict $r.log $mine; $r.why = if ($r.verdict -eq 'unavailable') { 'out of usage' }
+        $r.verdict = Get-VisualVerdict $r.log $mine; $r.why = if ($r.verdict -eq 'unavailable') { 'out of usage' }; Save-Metric 'accept' @{ ok = $r.verdict -notin 'failed', 'unavailable', 'incomplete' }
         if ($name -eq 'codex' -and (Get-Content -Raw $r.log -ErrorAction SilentlyContinue) -match '(?m)^model: (\S+)') { $r.model = $Matches[1] }
         $text = Get-Content -Raw -Encoding UTF8 "$($r.log).answer" -ErrorAction SilentlyContinue
         $r.seen = @([regex]::Matches("$text", '(?m)^\W*(SEEN|PROVES) \d+.*$') | ForEach-Object { $_.Value.Trim() } | Select-Object -Unique)

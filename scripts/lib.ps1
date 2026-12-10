@@ -8,19 +8,19 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
     if ($Doing) { $who = if ($CommandLine -match '^claude.* --model (\S+)|^(codex|agy)\b') { "$($Matches[1])$($Matches[2])" } else { 'runner' }; Say "$($who.ToUpper()) IS $Doing..." }
     $git = Get-GitDir $WorkDir
     $events = Join-Path $git 'runner-events.log'; $seen = 0; $own = (Test-Path $git -PathType Container) -and -not (Test-Path $events); if ($own) { Set-Content $events $null }; $pidFile = Join-Path $git 'runner-agent.pid'   # tools append progress lines while it exists; a session that already has the file keeps it
-    $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false))
+    $in = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($in, $Prompt,(New-Object Text.UTF8Encoding $false)); $timedOut = $false; $CommandLine = Start-Metric $CommandLine $Log $WorkDir $TimeoutSec
     try {
-        $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" `
-            -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
+        $p = Start-Process cmd.exe -ArgumentList "/d /c `"$CommandLine < `"$in`" >> `"$Log`" 2>&1`"" -WorkingDirectory $WorkDir -WindowStyle Hidden -PassThru
         $null = $p.Handle   # without this, ExitCode is empty on PowerShell 5.1
         if (Test-Path $git -PathType Container) { Set-Content $pidFile $p.Id }   # a killed runner leaves it: the next holder of the folder kills this agent
         do {
             $done = $p.WaitForExit(5000)
             Get-Content $events -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $seen | ForEach-Object { Say $_.ToUpper(); $seen++ }
-            if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; return -1 }
+            if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; $timedOut = $true; return -1 }
         } until ($done)
         return $p.ExitCode
     } finally {
+        try { if ($script:mx) { $script:mx.code = if ($timedOut) { 'timeout' } elseif ($p.HasExited) { $p.ExitCode } else { 'killed' }; $script:mx.seconds = ([DateTime]::UtcNow - ([DateTime]$script:mx.at).ToUniversalTime()).TotalSeconds; Save-Metric 'end' } } catch {}   # before the kill: killed means not exited
         if ($p -and -not $p.HasExited) { taskkill /T /F /PID $p.Id | Out-Null; $null = $p.WaitForExit(5000) }   # Ctrl+C or a stopped pipeline
         if ($p.HasExited) { Remove-Item $pidFile -ErrorAction SilentlyContinue }
         Remove-Item $in -ErrorAction SilentlyContinue; if ($own) { Remove-Item $events -ErrorAction SilentlyContinue }
@@ -34,12 +34,13 @@ function Get-Result([string]$Log, [string]$Key) {
 }
 # A log can hold the echoed prompt (codex), so verdicts are read from $Log.answer: codex writes it itself (-o), others get a copy here.
 function Save-Answer([int]$Code, [string]$Log) { if ($Code -eq 0) { Copy-Item $Log "$Log.answer" } }
+function Start-Metric([string]$CommandLine, [string]$Log, [string]$WorkDir, [int]$TimeoutSec) { $script:mx = $null; if ($CommandLine -match '^(claude|codex|agy) ' -and (Test-Path "$env:LOCALAPPDATA\ai-analysis\record.py")) { $tool = $Matches[1]; $script:mx = @{ id = "$([guid]::NewGuid())"; cmd = $CommandLine; log = $Log; dir = $WorkDir; timeout = $TimeoutSec; pid = $PID; at = [DateTime]::UtcNow.ToString('o'); from = [long](Get-Item $Log -ErrorAction SilentlyContinue).Length }; Save-Metric 'start'; if ($tool -eq 'claude') { $CommandLine += " --session-id $($script:mx.id)" } }; $CommandLine }   # metrics: spool files for ai-analysis; nothing may fail a step
+function Copy-MetricLog([string]$To) { try { $src = [IO.File]::Open($script:mx.log, 'Open', 'Read', 'ReadWrite'); try { $null = $src.Seek($script:mx.from, 'Begin'); $dst = [IO.File]::Create($To); try { $src.CopyTo($dst) } finally { $dst.Dispose() } } finally { $src.Dispose() } } catch {} }   # what this run added to its log, which a caller may delete or move next
+function Save-Metric([string]$Ext, $Data = $script:mx) { try { if (-not $script:mx) { return }; $f = "$env:LOCALAPPDATA\ai-workflow\metrics-spool\$($script:mx.id)"; $null = [IO.Directory]::CreateDirectory((Split-Path $f)); if ($Ext -eq 'end') { Copy-MetricLog "$f.log" }; [IO.File]::WriteAllText("$f.tmp", (ConvertTo-Json $Data)); [IO.File]::Move("$f.tmp", "$f.$Ext.json"); if ($Ext -ne 'start') { Start-Process python "`"$env:LOCALAPPDATA\ai-analysis\record.py`" drain" -WindowStyle Hidden } } catch {} }
 # True when the end of the log looks like a usage or rate limit, or an API outage.
 function Test-LimitHit([string]$Log) {
-    if (-not (Test-Path $Log)) { return $false }
-    $tail = (Get-Content $Log -Tail 30) -join "`n"
-    # An agent that printed its RESULT line finished; limit words above it are its own prose.
-    $tail -notmatch '(?m)^RESULT: \w' -and $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|quota reached|overloaded|API Error'
+    if (-not (Test-Path $Log)) { return $false }; $tail = (Get-Content $Log -Tail 30) -join "`n"
+    $tail -notmatch '(?m)^RESULT: \w' -and $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|quota reached|overloaded|API Error'   # an agent that printed its RESULT line finished: limit words above it are its own prose
 }
 function Get-LogTail([string]$Log, [int]$Chars = 6000) {
     if (-not (Test-Path $Log)) { return '' }
