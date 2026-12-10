@@ -292,7 +292,14 @@ foreach ($n in 'implementer', 'runtime-tester', 'functional-tester') {
     $pinned = @(Get-Content (Join-Path $root "agents\$n.md") | Where-Object { $_ -match 'Tools/\*\.ref' })
     Check "toolkit: $n uses the CLIs' API.md and PASS/WAIT/FAIL lines, only if Tools/*.ref is pinned" ($pinned.Count -eq 1 -and $pinned[0] -match '^(- )?If the repo pins' -and $pinned[0] -match 'API.md`, not its source' -and $pinned[0] -match '`PASS`, `WAIT` or `FAIL`') $true
 }
-Check 'toolkit: the runner prompt carries the same implementer line' (@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
+# agents/ and prompts/ are two full texts: every shared bullet of a prompt must read the same in its agent
+foreach ($p in 'implementer:implement-issue', 'planner:plan', 'investigator:brief', 'code-reviewer:review', 'plan-reviewer:plan-review') {
+    $a, $b = $p -split ':'
+    $agent = Get-Content (Join-Path $root "agents\$a.md")
+    $drift = @(Get-Content (Join-Path $root "prompts\$b.md") | Where-Object { $_ -match '^- ' } | ForEach-Object { $_ -replace '\{\{ISSUE\}\}', '<n>' } | Where-Object { $_ -notmatch '\{\{' -and $agent -cnotcontains $_ })
+    Check "drift: every bullet of prompts/$b.md is in agents/$a.md ($($drift -join ' / '))" $drift.Count 0
+}
+Check 'toolkit: the runner prompt carries the same implementer line'(@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
 
 # --- command: /ai-workflow:issue runs the phases itself with the role agents ---
 $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
