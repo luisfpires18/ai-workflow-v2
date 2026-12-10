@@ -3,7 +3,7 @@
 param([Parameter(Mandatory)][int]$Issue, [Parameter(Mandatory)][int]$Pr, [string]$TriageLog, [string]$Verdict, [string]$Digest, [switch]$Merge)
 $ErrorActionPreference = 'Stop'; $Repo = (Get-Location).Path; $TimeoutMin = 120
 foreach ($f in 'lib', 'review', 'gates', 'evidence') { . (Join-Path $PSScriptRoot "$f.ps1") }
-$default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
+$default = Get-Target
 if ($LASTEXITCODE -ne 0 -or -not $default) { throw 'No GitHub remote for this folder.' }
 $logDir = Join-Path $env:LOCALAPPDATA ("ai-workflow\logs\" + (Split-Path $Repo -Leaf)); $null = New-Item -ItemType Directory -Force $logDir; $base = "$logDir\gate-issue-$Issue-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 if ($TriageLog) { Copy-Item $TriageLog "$base-triage.log" }   # none: evidence is required

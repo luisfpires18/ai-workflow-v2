@@ -71,6 +71,17 @@ Check 'enter: detached' "$(git symbolic-ref -q --short HEAD)" ''
 Set-Content m.txt 'x'; $lock = Lock-Work 'milestone-1'; Exit-Worktree $lock
 Check 'exit: dirty detached folder is kept' "$(Test-Path "$source-milestone-1\m.txt")" 'True'
 
+# --- work lands on dev when origin has it, else on the default branch ---
+function gh { $global:LASTEXITCODE = 0; 'master' }
+G $source 'push -q origin HEAD:refs/heads/feature/dev'
+Check 'target: no dev, the default branch, a feature/dev branch is not it' (Get-Target) 'master'
+G $source 'commit -q --allow-empty -m d'; G $source 'push -q origin HEAD:refs/heads/dev'; G $source 'reset -q --hard HEAD~1'; G $source 'fetch -q origin'
+Check 'target: dev on origin' (Get-Target) 'dev'
+$default = Get-Target; $lock = Lock-Work 'issue-91'
+Check 'enter: with dev on origin, the issue branch starts from origin/dev' "$(Enter-Worktree 'issue-91')|$(git symbolic-ref --short HEAD)|$(git rev-parse HEAD)|$((git rev-parse HEAD) -ne (git rev-parse origin/master))" "|issue-91|$(G $source 'rev-parse origin/dev')|True"
+Exit-Worktree $lock
+G $source 'push -q origin --delete dev feature/dev'; $default = 'master'; Remove-Item function:\gh
+
 # --- Exit before Enter leaves the owner's folder alone ---
 G $source 'checkout -q -b issue-20'; Set-Content "$source\u.txt" 'mine'; $head = G $source 'rev-parse HEAD'
 $lock = Lock-Work 'issue-20'; Exit-Worktree $lock

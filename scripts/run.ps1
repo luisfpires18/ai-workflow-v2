@@ -115,7 +115,7 @@ $source = (Resolve-Path $Repo).Path
 $Repo = ''   # set by Enter-Worktree
 Push-Location $source
 try {
-    $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name
+    $default = Get-Target
     if ($LASTEXITCODE -ne 0 -or -not $default) { throw "No GitHub remote for $source. Run: gh repo create --source . --push" }
     git fetch origin --quiet
     Add-EvidenceExclude $source
