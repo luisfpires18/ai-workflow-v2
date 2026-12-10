@@ -31,4 +31,4 @@ $g = Get-GitDir $dir; $rec = @((Get-Content "$g\runner-claim" -EA 0) -split ' ',
 if ($rec.Count -lt 3 -or (Get-Id $rec[0]) -ne $rec[0]) { Say "#$Issue IS RUNNING IN ANOTHER SESSION, NOT RELEASED"; exit 1 }
 if ($rec[1] -ne (Get-Session)) { Say "#$Issue IS HELD BY ANOTHER CLAUDE SESSION, NOT RELEASED"; exit 1 }
 Set-Content "$g\runner-release" $rec[0]; $h = Get-Process -Id ($rec[0] -replace '@.*'); $null = $h.Handle; $ok = $h.WaitForExit(100000); $on = $false
-Get-Content $rec[2] | ForEach-Object { if ($on) { $_ }; if ($_ -like 'WORKTREE: *') { $on = $true } }; exit [int](-not $ok)
+Get-Content -Encoding UTF8 $rec[2] | ForEach-Object { if ($on) { $_ }; if ($_ -like 'WORKTREE: *') { $on = $true } }; exit [int](-not $ok)

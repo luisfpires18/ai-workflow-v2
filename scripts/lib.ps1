@@ -40,7 +40,7 @@ function Copy-MetricLog([string]$To) { try { $src = [IO.File]::Open($script:mx.l
 function Save-Metric([string]$Ext, $Data = $script:mx) { try { if (-not $script:mx) { return }; $f = "$env:LOCALAPPDATA\ai-workflow\metrics-spool\$($script:mx.id)"; $null = [IO.Directory]::CreateDirectory((Split-Path $f)); if ($Ext -eq 'end') { Copy-MetricLog "$f.log" }; [IO.File]::WriteAllText("$f.tmp", (ConvertTo-Json $Data)); [IO.File]::Move("$f.tmp", "$f.$Ext.json"); if ($Ext -ne 'start') { Start-Process python "`"$env:LOCALAPPDATA\ai-analysis\record.py`" drain" -WindowStyle Hidden -WorkingDirectory "$env:LOCALAPPDATA\ai-analysis" } } catch {} }
 # True when the end of the log looks like a usage or rate limit, or an API outage.
 function Test-LimitHit([string]$Log) {
-    if (-not (Test-Path $Log)) { return $false }; $tail = (Get-Content $Log -Tail 30) -join "`n"
+    if (-not (Test-Path $Log)) { return $false }; $tail = (Get-Content $Log -Encoding UTF8 -Tail 30) -join "`n"
     $tail -notmatch '(?m)^RESULT: \w' -and $tail -match '(?i)(usage|session|rate|weekly|5-hour)\s+limit|limit reached|hit your limit|quota reached|overloaded|API Error'   # an agent that printed its RESULT line finished: limit words above it are its own prose
 }
 function Get-LogTail([string]$Log, [int]$Chars = 6000) {
@@ -56,8 +56,8 @@ function Limit-Diff([string]$diff, [int]$Max = 200000) {
 }
 # Fills {{KEY}} placeholders; {{RULES}} is the shared hard-rule list.
 function Get-Prompt([string]$name, [hashtable]$vars) {
-    $t = Get-Content -Raw (Join-Path $root "prompts\$name.md")
-    $t = $t.Replace('{{RULES}}', ((Get-Content (Join-Path $root 'prompts\rules.md') | Where-Object { $_ -cnotmatch 'BLOCKED:' }) -join "`n") + "`n- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it. Lacking credentials or access is ``needs-human`` too: comment the exact question on the issue.`n")
+    $t = Get-Content -Raw -Encoding UTF8 (Join-Path $root "prompts\$name.md")
+    $t = $t.Replace('{{RULES}}', ((Get-Content -Encoding UTF8 (Join-Path $root 'prompts\rules.md') | Where-Object { $_ -cnotmatch 'BLOCKED:' }) -join "`n") + "`n- End your final message with one line: ``RESULT: done`` or ``RESULT: needs-human``. The runner parses it. Lacking credentials or access is ``needs-human`` too: comment the exact question on the issue.`n")
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }
