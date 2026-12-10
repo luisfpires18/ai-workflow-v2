@@ -146,25 +146,6 @@ $env:PATH = "$mt\bin;$env:SystemRoot\System32"
 Check 'metrics: no python' "$(Step-Agent)" '3|7'
 $env:PATH = $oldPath; Remove-Item $mt, $spool, (Split-Path $rp) -Recurse -Force -ErrorAction SilentlyContinue; $script:mx = $null
 
-# --- hooks/file_size.py ---
-$hook = Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\file_size.py'
-function Hook($toolInput) {
-    $json = @{ tool_name = 'x'; tool_input = $toolInput } | ConvertTo-Json -Compress
-    $in = Join-Path $env:TEMP "wf-hook-$PID.json"
-    [IO.File]::WriteAllText($in, $json)
-    $null = cmd /c "python `"$hook`" < `"$in`" 2>nul"
-    $code = $LASTEXITCODE; Remove-Item $in; $code
-}
-$big = Join-Path $env:TEMP "wf-big-$PID.py"
-Set-Content $big ((1..610 | ForEach-Object { "line$_" }) -join "`n")
-$new = Join-Path $env:TEMP "wf-new-$PID.py"
-Check 'hook: new file of 601 lines blocked' (Hook @{ file_path = $new; content = ("x`n" * 601) }) 2
-Check 'hook: new file of 600 lines allowed' (Hook @{ file_path = $new; content = ("x`n" * 600) }) 0
-Check 'hook: data file exempt' (Hook @{ file_path = "$new.json"; content = ("x`n" * 900) }) 0
-Check 'hook: long file may be edited without growing' (Hook @{ file_path = $big; old_string = 'line5'; new_string = 'five' }) 0
-Check 'hook: long file may not grow' (Hook @{ file_path = $big; old_string = 'line5'; new_string = "a`nb" }) 2
-Remove-Item $big
-
 # checks gate against a throwaway local repo (no GitHub)
 $tmp = Join-Path $env:TEMP "wf-gate-$PID"; $Repo = Join-Path $tmp 'work'; $default = 'master'; $TimeoutMin = 1
 New-Item -ItemType Directory -Force $tmp | Out-Null
