@@ -28,7 +28,7 @@ $global:issuesJson = '[
  {"number":4,"body":"depends on #99","labels":[],"milestone":{"number":2,"title":"Sooner"}},
  {"number":5,"body":"","labels":[],"milestone":null}
 ]'
-Check 'earliest milestone first, skips dependants of open issues, ignores labels' (Next) 2
+Check 'earliest milestone first, skips dependants of open issues' (Next) 2
 Check 'milestone filter by title' (Next 'Later') 1
 Check 'milestone filter by number' (Next '1') 1
 Check 'milestone filter by leading code' (Next 'Lat') ''
@@ -63,6 +63,16 @@ $global:issuesJson = '[
  {"number":9,"body":"","labels":[],"milestone":{"number":2,"title":"Sooner"}}
 ]'
 Check 'task waits for its listed dependency' (& (Join-Path $scripts 'next-issue.ps1') -Repo $PSScriptRoot -Exclude 9) 7
+$global:milestonesJson = '[]'
+$global:issuesJson = '[
+ {"number":7,"body":"","labels":[{"name":"no-dependencies"}],"milestone":null},
+ {"number":8,"body":"","labels":[],"milestone":null},
+ {"number":9,"body":"","labels":[{"name":"no-dependencies"}],"milestone":null}
+]'
+function Beside([int[]]$r) { & (Join-Path $scripts 'next-issue.ps1') -Repo $PSScriptRoot -Exclude $r -Running $r }
+Check 'beside a labeled issue only labeled ones start' (Beside 7) 9
+Check 'beside an unlabeled issue nothing starts' (Beside 8) ''
+Check 'with nothing running an unlabeled issue starts' (& (Join-Path $scripts 'next-issue.ps1') -Repo $PSScriptRoot -Exclude 7) 8
 Remove-Item function:gh
 
 # --- gates.ps1 ---
