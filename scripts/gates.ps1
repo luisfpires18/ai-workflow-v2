@@ -59,7 +59,7 @@ function Invoke-VisualGate([int]$issue, [int]$pr, [string]$issueText, [string]$b
 }
 # Checks, then CI, if the repo has any. Returns @{ fail; timeout }: fail is the finding, or the "did not finish" text on a timeout.
 function Invoke-CheckGate([int]$issue, [int]$pr, [string]$base, [int]$round) {
-    $fail = Invoke-Checks $issue "$base-checks$round.log"
+    $b = gh pr view $pr --json baseRefName -q .baseRefName; $fail = if ($b -ne $default) { "PR #$pr targets '$b', not '$default'. Retarget it: gh pr edit $pr --base $default" } else { Invoke-Checks $issue "$base-checks$round.log" }
     if ($fail) { return @{ fail = $fail } }
     Start-Sleep -Seconds 20
     $code = Invoke-Agent "gh pr checks $pr --watch" '' "$base-ci$round.log" ($TimeoutMin * 60) $Repo 'WAITING FOR CI'

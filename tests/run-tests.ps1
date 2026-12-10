@@ -183,7 +183,7 @@ cmd /c "git checkout -q -B issue-1 2>nul & git -c user.name=t -c user.email=t@t 
 Check 'gate: passing checks' (Invoke-Checks 1 "$tmp\c1.log") ''
 # gate.ps1 end to end on issue-1: a fake gh first on PATH answers and logs, the repo and the checks are real
 $sha1 = "$(git rev-parse origin/issue-1)"; $gh = "$tmp\ghbin"; New-Item -ItemType Directory $gh -Force | Out-Null
-Set-Content "$gh\gh.cmd" "@echo off`r`necho %*>> `"%~dp0gh.log`"`r`necho %* | findstr /c:`"repo view`" >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:headRefOid >nul && (type `"%~dp0sha.txt`"& exit /b 0)`r`nexit /b 0"
+Set-Content "$gh\gh.cmd" "@echo off`r`necho %*>> `"%~dp0gh.log`"`r`necho %* | findstr /c:`"repo view`" >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:baseRefName >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:headRefOid >nul && (type `"%~dp0sha.txt`"& exit /b 0)`r`nexit /b 0"
 Set-Content "$gh\sha.txt" $sha1; Set-Content "$tmp\triage.log" 'EVIDENCE: none'
 $oldPath = $env:PATH; $oldLa = $env:LOCALAPPDATA; $env:PATH = "$gh;$env:PATH"; $env:LOCALAPPDATA = "$tmp\la"
 function GateRun { $global:out = powershell -NoProfile -File (Join-Path $scripts 'gate.ps1') -Issue 1 -Pr 1 -TriageLog "$tmp\triage.log" -Merge; $LASTEXITCODE }
