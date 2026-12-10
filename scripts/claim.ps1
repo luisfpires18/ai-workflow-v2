@@ -13,7 +13,7 @@ function Wait-Claim($h, $log, $sec) {   # 0 once the holder printed WORKTREE:, e
     taskkill /T /F /PID $h.Id | Out-Null; $h.WaitForExit(); Say "#${Issue}: CLAIM TIMED OUT, NOTHING HELD"; 1 }
 if ($Hold) {
     if ((Get-Session) -ne $Hold) { exit 1 }; $lock = Lock-Work $key; if (-not $lock) { Say "#$Issue IS RUNNING IN ANOTHER SESSION."; exit 0 }
-    $default = gh repo view --json defaultBranchRef -q .defaultBranchRef.name; $b = if (Test-Path $dir) { "$(git -C $dir symbolic-ref -q --short HEAD)" }
+    $default = Get-Target; $b = if (Test-Path $dir) { "$(git -C $dir symbolic-ref -q --short HEAD)" }
     if ($LASTEXITCODE -ne 0 -or -not $default -or ($b -and $b -ne $key -and (git -C $dir status --porcelain))) { Say "#$Issue NOT CLAIMED: NO GITHUB REMOTE, OR $dir IS DIRTY ON '$b', NOT ${key}."; Unlock-Work $lock; exit 1 }
     git fetch origin --quiet; Add-EvidenceExclude $source; if (Test-Path $dir) { $Repo = $dir; Stop-Orphan 'runner-launcher.pid' }
     try {

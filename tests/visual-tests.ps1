@@ -1,12 +1,13 @@
 # PR loop and visual gate with fakes: no GitHub, no agents. Dot-sourced by run-tests.ps1 (uses Check, $scripts).
 . (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1'); . (Join-Path $scripts 'evidence.ps1')
-$base = Join-Path $env:TEMP "wf-loop-$PID"
+$base = Join-Path $env:TEMP "wf-loop-$PID"; $default = 'master'
 
 # --- the PR loop ---
 function gh {
     $global:calls += "$args"; $global:LASTEXITCODE = 0
     if ($global:ghFail -and "$args" -match $global:ghFail) { $global:LASTEXITCODE = 1; return }
-    if ("$args" -match 'headRefOid') { $h, $global:heads = $global:heads; if ($h) { $h } else { 'abc' } }
+    if ("$args" -match 'baseRefName') { $global:prBase }
+    elseif ("$args" -match 'headRefOid') { $h, $global:heads = $global:heads; if ($h) { $h } else { 'abc' } }
     elseif ("$args" -match '^pr merge') { $global:LASTEXITCODE = [int]$global:mergeCode } elseif ("$args" -match '^run list') { '99' } elseif ("$args" -match '^run view') { "t`tRun`t2026-01-01T00:00:00Z ok speed" }
 }
 function Say { }; function Start-Sleep { }; function Leave-Branch { }
@@ -30,9 +31,9 @@ function Get-VisualReview($items) {
     @{ park = $(if ($global:state -eq 'p') { 'unverified' }); findings = $(if ($global:state -eq 'r') { 'codex rejects: clipped' })
        results = @(@{ name = 'codex'; model = 'gpt-x'; verdict = 'accept'; seen = 'SEEN 1: 1.png fine' }, @{ name = 'agy'; model = 'gemini'; verdict = 'unavailable'; why = 'out of usage' }) }
 }
-function Loop([string[]]$verdicts = 'accept', [string]$failing = '', [string[]]$visual = @()) {
+function Loop([string[]]$verdicts = 'accept', [string]$failing = '', [string[]]$visual = @(), [string]$prBase = 'master') {
     $global:calls = @(); $global:fixes = 0; $global:verdicts = $verdicts; $global:checks = $failing
-    $global:visual = $visual; $global:collected = 0; $global:reviews = 0; $global:codes = @(); $global:dirty = @(); $global:ci = ''; $global:sha = ''; $global:ghFail = ''; $global:mergeCode = 0
+    $global:visual = $visual; $global:collected = 0; $global:reviews = 0; $global:codes = @(); $global:dirty = @(); $global:ci = ''; $global:sha = ''; $global:ghFail = ''; $global:mergeCode = 0; $global:prBase = $prBase
     if ($visual) { Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
     else { Set-Content "$base-triage.log" 'EVIDENCE: none' }
     Invoke-PrLoop 1 5 @{ review = $true; fix = 2 } 'sonnet' 'text' $base
@@ -48,6 +49,7 @@ Check 'loop: major never parks, fixes go on past round 6 until accepted' "$(Loop
 
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
 Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
+Check 'loop: a PR with another base goes to the fixer and parks at the fix cap, never merged' "$((Loop -prBase 'dev') -match "targets 'dev'")|$global:fixes|$(Merges)" 'True|2|0'
 $global:heads = 'a', 'b', 'b', 'b'
 Check 'loop: a push after the review is checked again, then merged by its sha' "$(Loop 'accept', 'accept', 'never')|$global:fixes|$(@($global:calls -match '^pr merge .*--match-head-commit b$').Count)|$($global:verdicts)" '|0|1|never'
 
@@ -73,6 +75,13 @@ Fresh
 Check 'merge gate: no evidence needed, merges by head sha' (Word (Gate -Merge)) 'merged|1'
 Check 'merge gate: it merged the head it read' (@($global:calls -match '^pr merge 5 --squash --delete-branch --match-head-commit abc$').Count) 1
 Check 'merge gate: the owner is not asked' "$(Word (Gate -Merge))|$(@($global:calls -match '^issue edit|^issue comment').Count)" 'merged|1|0'
+Fresh; $global:prBase = 'dev'; $g = Gate -Merge
+Check 'merge gate: a PR with another base refuses, and says how to retarget' "$(Word $g)|$($g.text -match 'gh pr edit 5 --base master')" 'failed|0|True'
+Fresh; $default = $global:prBase = 'dev'
+Check 'merge gate: a PR against dev merges where work lands on dev' (Word (Gate -Merge)) 'merged|1'
+Fresh; $global:prBase = 'master'
+Check 'merge gate: where work lands on dev, a PR against the default branch refuses' (Word (Gate -Merge)) 'failed|0'
+$default = 'master'
 Fresh; $g = Gate
 Check 'merge gate: no -Merge only passes, and prints the head' "$(Word $g)|$($g.text -match 'HEAD: abc')" 'passed|0|True'
 Fresh; $global:checks = 'boom'

@@ -35,6 +35,7 @@ Enforced by the script, not by prose:
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
+- Work lands on `dev` when origin has that branch (web apps), else on the default branch (games): issue branches start there, PRs target it, and the gate refuses a PR with another base.
 - The runner never closes a milestone.
 - `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on failing checks or CI, or stale evidence. Last line `GATE: passed|merged|failed|timeout|evidence`.
 - The runner never works in your folder. Each issue gets its own git worktree beside it, `<repo>-issue-<N>` (a milestone check, `<repo>-milestone-<N>`), on the branch `issue-<N>`, and is removed when the issue is done. Your branch and your uncommitted changes are not touched.

@@ -183,7 +183,7 @@ cmd /c "git checkout -q -B issue-1 2>nul & git -c user.name=t -c user.email=t@t 
 Check 'gate: passing checks' (Invoke-Checks 1 "$tmp\c1.log") ''
 # gate.ps1 end to end on issue-1: a fake gh first on PATH answers and logs, the repo and the checks are real
 $sha1 = "$(git rev-parse origin/issue-1)"; $gh = "$tmp\ghbin"; New-Item -ItemType Directory $gh -Force | Out-Null
-Set-Content "$gh\gh.cmd" "@echo off`r`necho %*>> `"%~dp0gh.log`"`r`necho %* | findstr /c:`"repo view`" >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:headRefOid >nul && (type `"%~dp0sha.txt`"& exit /b 0)`r`nexit /b 0"
+Set-Content "$gh\gh.cmd" "@echo off`r`necho %*>> `"%~dp0gh.log`"`r`necho %* | findstr /c:`"repo view`" >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:baseRefName >nul && (echo master& exit /b 0)`r`necho %* | findstr /c:headRefOid >nul && (type `"%~dp0sha.txt`"& exit /b 0)`r`nexit /b 0"
 Set-Content "$gh\sha.txt" $sha1; Set-Content "$tmp\triage.log" 'EVIDENCE: none'
 $oldPath = $env:PATH; $oldLa = $env:LOCALAPPDATA; $env:PATH = "$gh;$env:PATH"; $env:LOCALAPPDATA = "$tmp\la"
 function GateRun { $global:out = powershell -NoProfile -File (Join-Path $scripts 'gate.ps1') -Issue 1 -Pr 1 -TriageLog "$tmp\triage.log" -Merge; $LASTEXITCODE }
@@ -424,10 +424,10 @@ Check 'check snapshot: an edit to an ignored file shows' ((Snap) -ceq $s1) $fals
 
 function CleanLine([string]$marker) { [scriptblock]::Create(((Snippet $marker $clean) -replace '(?<![\w$])W(?!\w)', $r -replace '<default>', 'master')) }
 git -C $r checkout -qf -B issue-7 $a; Set-Content "$r\b.txt" local; git -C $r add -A; git -C $r commit -qm local; Set-Content "$r\a.txt" dirty; Set-Content "$r\u.txt" x
-$out = & (CleanLine 'ls-remote')
+$out = & (CleanLine 'ls-remote --exit-code')
 Check 'cleanup baseline: origin/issue-N, local commits and leftovers dropped, ignored files kept' "$out|$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)|$(Get-Content "$r\logs\keep.txt")" "BASELINE: origin/issue-7|$a||changed"
 git -C $r push -q origin --delete issue-7; git -C $r commit -qm B --allow-empty
-$out = & (CleanLine 'ls-remote')
+$out = & (CleanLine 'ls-remote --exit-code')
 Check 'cleanup baseline: no remote branch, the default branch' "$out|$(git -C $r rev-parse HEAD)" "BASELINE: origin/master|$a"
 $s = $a; Set-Content "$r\a.txt" step; git -C $r add -A; Set-Content "$r\u.txt" x; git -C $r commit -qm step; New-Item -ItemType Directory "$r\n" | Out-Null; Set-Content "$r\n\u.txt" x
 & (CleanLine 'reset --hard $s')

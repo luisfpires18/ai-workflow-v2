@@ -2,6 +2,7 @@
 function Say([string]$msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'ddd HH:mm'), $msg) }
 function Save-Body([string]$text) { $file = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($file, $text); $file }   # for gh --body-file: quotes in findings break a command-line argument
 function Get-GitDir($d) { $g = Join-Path $d '.git'; if (Test-Path $g -PathType Leaf) { $g = [IO.Path]::Combine($d, ((Get-Content $g -First 1) -replace '^gitdir: ')) }; $g }   # a worktree: .git is a file naming the real folder
+function Get-Target { $d = gh repo view --json defaultBranchRef -q .defaultBranchRef.name; if ($LASTEXITCODE -eq 0 -and $d) { $dev = git ls-remote --heads origin refs/heads/dev; if ($LASTEXITCODE -eq 0) { if ($dev) { 'dev' } else { $d } } } }   # where work lands: dev when origin has it, else the default branch; nothing when either cannot be asked
 # Runs a command line through cmd with $Prompt on stdin; all output is appended to $Log. Returns the exit code, or -1 if it ran past $TimeoutSec (the process tree is killed).
 # $Doing announces the step, "SONNET IS PLANNING...": Claude by its model, codex and agy by name, anything else as RUNNER.
 function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]$TimeoutSec, [string]$WorkDir, [string]$Doing = '') {

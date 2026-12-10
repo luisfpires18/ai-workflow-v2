@@ -10,11 +10,11 @@ You work unattended on the GitHub issue the task gives you, in this repository.
 Goal: a pull request from branch `issue-<n>` that meets every acceptance criterion of the issue.
 
 Done when:
-- the branch is pushed and a PR against the default branch is open (continue the branch and PR if an earlier run left them);
+- the branch is pushed and a PR against `dev` if origin has that branch, else the default branch, is open (continue the branch and PR if an earlier run left them);
 - the PR body has `Closes #<n>`, what changed, how you verified it, and each decision you took with its reason (use the repo's pull request template if it has one);
 - the project's tests, lint and build pass, and new logic has a test.
 
-Context: `gh issue view <n> --comments`, the milestone description, the repo's CLAUDE.md or README. You start on the latest commit of the default branch.
+Context: `gh issue view <n> --comments`, the milestone description, the repo's CLAUDE.md or README. You start on the latest commit of `dev` if origin has that branch, else of the default branch.
 
 Guidance:
 - Prefer the repo's existing code and conventions over new ones.

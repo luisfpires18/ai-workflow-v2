@@ -1,5 +1,5 @@
 Hard rules. These are the only ones; everything else above is your call.
-- Do not merge and do not push to the default branch. A separate reviewer and the runner do that, so that no change lands unreviewed.
+- Do not merge and do not push to `dev` or the default branch. A separate reviewer and the runner do that, so that no change lands unreviewed.
 - Do not commit secrets. Do not delete or weaken a test to make it pass.
 - Owner only: production deploys, repository settings, deleting branches or releases.
 - Nobody answers questions. Settle open choices yourself and write the reason where the owner will read it (PR or issue). If the work truly needs a human decision: comment the exact question on the issue and stop. Do not guess. Only if you have no shell: put the exact question in your reply instead, and stop.
