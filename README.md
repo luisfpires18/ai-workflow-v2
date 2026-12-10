@@ -82,7 +82,7 @@ Title says what. Body says why and lists acceptance criteria. Shared context goe
 
 Templates for a target repo are in `templates/`: an issue form, a PR template and a milestone description. Copy `templates\github\*` into the repo's `.github\` folder.
 
-The issue form's Size and Type fields give the size; without them triage does. Labels are informational: no script reads one.
+The issue form's Size and Type fields give the size; without them triage does. Labels are informational, except `no-dependencies`, which lets issues run in parallel.
 
 Order and dependencies: `Depends on #N` in an issue body, or a `## Tasks` list in the milestone description with lines like `1. #12 Title (depends on: #10)`.
 
@@ -98,9 +98,10 @@ Needs `gh` (logged in), `git`, `claude`, and `ffmpeg` for visual evidence. Optio
 
 From a Claude Code session in the target repo, with the plugin installed: `/ai-workflow:run 5` (milestone number or title, optional second argument for the most issues; no argument: every open issue). `/ai-workflow:issue 324` works one issue itself: it claims it, picks a depth from the issue, runs the phases with the role agents and merges through `gate.ps1`.
 
-`/ai-workflow:run` works up to 3 ready issues at once, each in its own nested process, and ends with one line per issue:
+`/ai-workflow:run` in Claude Desktop starts one run session, which starts a sub-session per issue; each posts its final report on the issue and archives itself; elsewhere each issue is a `claude -p` process. It ends with one line per issue:
 
-- A small or standard issue with acceptance criteria gets `claude -p "/ai-workflow:issue N"`: no user settings, plugins or MCP servers, this plugin and its hooks only (a project with its own `.claude/settings.json` adds what that enables). Any other issue gets `run.ps1 -Issue N`, which triages, investigates, splits or parks it.
+- Issues labeled `no-dependencies` run up to 3 at once; any other issue runs alone.
+- A small or standard issue with acceptance criteria gets `/ai-workflow:issue N` (as `claude -p`: no user settings, plugins or MCP servers, this plugin and its hooks only; a project with its own `.claude/settings.json` adds what that enables). Any other issue gets `run.ps1 -Issue N`, which triages, investigates, splits or parks it.
 - An issue waits until the issues it depends on are closed. A `BLOCKED: external:` issue is skipped and its condition checked again on every run; the others go on.
 - A session that dies or hits a usage limit is started again after 15 minutes. Run `/ai-workflow:run` again after an interruption: it continues each branch. An issue with a merged `issue-N` PR is closed, never redone, so file a new issue instead of reopening one.
 - Finished milestones get the close-out (`run.ps1 -MaxIssues 0`).
