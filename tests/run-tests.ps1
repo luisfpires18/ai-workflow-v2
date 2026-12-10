@@ -389,6 +389,9 @@ Check 'cleanup baseline: no remote branch, the default branch' "$out|$(git -C $r
 $s = $a; Set-Content "$r\a.txt" step; git -C $r add -A; Set-Content "$r\u.txt" x; git -C $r commit -qm step; New-Item -ItemType Directory "$r\n" | Out-Null; Set-Content "$r\n\u.txt" x
 & (CleanLine 'reset --hard $s')
 Check 'cleanup revert: committed and untracked changes gone, ignored files kept' "$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)|$(Get-Content "$r\logs\keep.txt")" "$a||changed"
+Set-Content "$r\a.txt" kept; Set-Content "$r\added.txt" x; git -C $r add -A; git -C $r commit -qm kept
+& (CleanLine 'revert all')
+Check 'cleanup after fails: the pushed branch is back to the default tree, history kept' "$(git -C $r diff --name-only $a origin/issue-7)|$(git -C $r rev-list --count "$a..origin/issue-7")|$(git -C $r status --porcelain)" '|2|'
 $ErrorActionPreference = $prev
 Remove-Item $cl -Recurse -Force
 
