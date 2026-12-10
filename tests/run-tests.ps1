@@ -358,7 +358,7 @@ Check 'check command: the plan says what was audited' (Test-Order $check 'Audite
 Check 'check command: a clean audit still files its plan, then closes it' (Test-Order $check 'gh issue create', 'No step: nothing to clean up.', 'file it the same way', 'gh issue close <url>', 'the issue URL') $true
 Check 'check command: never claims, commits or merges' ($check -match 'claim\.ps1|gate\.ps1|git commit|git push|gh pr') $false
 Check 'check command: reuses the code-audit skill, no checklist of its own' ($check -match 'Skill tool' -and $check -match 'the code-audit skill is not available' -and $check -notmatch '### Agent' -and @($check -split '\r?\n').Count -le 30) $true
-Check 'cleanup command: claim, baseline, tests, steps, PR, gate, release, in order' (Test-Order $clean 'Cleanup plan:', 'not a cleanup plan', 'state merged', 'claim.ps1 -Issue N', 'ls-remote --exit-code', 'cleanup step <k>:', 'commits after the last such revert', '.ai/checks.sh', 'tests fail before any change', 'STALE:', 'leave it uncommitted', 'add -A', 'git -C W write-tree', 'still prints `$i`', 'git -C W commit', 'push -u origin issue-N', 'reset --hard $s', 'tests fail after reverting', 'After:', 'gh pr create', 'gh pr edit', 'step 7', 'headRefOid', '-Merge', 'HEAD:', '-Release') $true
+Check 'cleanup command: claim, baseline, tests, steps, PR, gate, release, in order' (Test-Order $clean 'Cleanup plan:', 'not a cleanup plan', 'state merged', 'claim.ps1 -Issue N', 'ls-remote --exit-code', 'cleanup step <k>:', 'commits after the last such revert', '.ai/checks.sh', 'status --porcelain` not empty', 'tests fail before any change', 'STALE:', 'leave it uncommitted', 'add -A', 'git -C W write-tree', 'still prints `$i`', 'git -C W commit', 'push -u origin issue-N', 'reset --hard $s', 'tests fail after reverting', 'After:', 'gh pr create', 'gh pr edit', 'step 7', 'headRefOid', '-Merge', 'HEAD:', '-Release') $true
 Check 'cleanup command: no clean -x, no second worktree, only the gate merges' ($clean -match '-fdx|-ffdx|worktree add|gh pr merge|--squash') $false
 
 # their one-line commands, run on a temp repo with a bare origin
@@ -393,6 +393,9 @@ Check 'cleanup revert: committed and untracked changes gone, ignored files kept'
 Set-Content "$r\a.txt" kept; Set-Content "$r\added.txt" x; git -C $r add -A; git -C $r commit -qm kept
 & (CleanLine 'revert all')
 Check 'cleanup after fails: the pushed branch is back to the default tree, history kept' "$(git -C $r diff --name-only $a origin/issue-7)|$(git -C $r rev-list --count "$a..origin/issue-7")|$(git -C $r status --porcelain)" '|2|'
+Set-Content "$r\a.txt" again; git -C $r commit -qam again; git -C $r remote set-url origin "$cl\none"
+$e = try { & (CleanLine 'revert all'); 'no throw' } catch { "$_" }; git -C $r remote set-url origin "$cl\origin"
+Check 'cleanup after fails: a revert that does not reach origin throws' $e 'revert not on origin/issue-7'
 
 # step 5's decisions through its own commands; the test X fails on "bad" in a.txt or the ignored logs/keep.txt, "litter" makes it write a file, "stage" stage a change to .ai/checks.sh
 function X { $c = Get-Content "$r\a.txt"; if ($c -eq 'litter') { Set-Content "$r\out.txt" x }; if ($c -eq 'stage') { New-Item -ItemType Directory "$r\.ai" -Force | Out-Null; Set-Content "$r\.ai\checks.sh" 'exit 0'; git -C $r add .ai }; @("$r\a.txt", "$r\logs\keep.txt" | Where-Object { (Get-Content $_) -eq 'bad' } | ForEach-Object { "FAIL $_" })[0] }
