@@ -125,7 +125,7 @@ claude plugin install ai-workflow@ai-workflow
 ```
 
 The plugin also holds eight role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`, `visual-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
-The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `run.ps1` still works as a script on its own, without the role agents.
+The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`; the runner's own review prompts use `accept|minor|major` because `scripts/review.ps1` parses those. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `run.ps1` still works as a script on its own, without the role agents.
 `.\tests\agents-smoke.ps1` runs each agent and model on the real CLI (spends usage); `.\tests\run-tests.ps1` checks the files offline.
 
 After installing, remove the `rtk hook claude` entry from `~/.claude/settings.json`, or it runs twice. To update: raise `version` in `.claude-plugin/plugin.json`, push, then `claude plugin marketplace update ai-workflow` and `claude plugin update ai-workflow@ai-workflow` on each machine. Project-only rules go in that project's `.claude/settings.json`. `run.ps1` sessions do not load plugin hooks.
