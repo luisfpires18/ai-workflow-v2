@@ -306,7 +306,7 @@ Check 'run.ps1: -MaxIssues 0 runs only the close-out, after the issue loop' (Tes
 
 # the one-line commands of run.md, run here against fakes
 $run = Get-Content -Raw (Join-Path $root 'commands\run.md')
-function Snippet([string]$marker) { ([regex]::Matches($run, '`([^`\r\n]+)`') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_.Contains($marker) } | Select-Object -First 1) -creplace '(?<!\w)N(?!\w)', '7' -replace '\$\{CLAUDE_PLUGIN_ROOT\}', $root }
+function Snippet([string]$marker, [string]$text = $run) { ([regex]::Matches($text, '`([^`\r\n]+)`') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_.Contains($marker) } | Select-Object -First 1) -creplace '(?<!\w)N(?!\w)', '7' -replace '\$\{CLAUDE_PLUGIN_ROOT\}', $root }
 $rt = Join-Path $env:TEMP "wf-run-$PID"; New-Item -ItemType Directory "$rt\bin", "$rt\bare", "$rt\own\.claude" -Force | Out-Null; Set-Content "$rt\own\.claude\settings.json" '{}'
 Set-Content "$rt\bin\gh.ps1" 'Get-Content (Join-Path $PSScriptRoot $(if ($args[0] -eq "issue") { "issues.json" } else { "ms.json" }))'   # a .cmd fake would split the API URL at its &
 Set-Content "$rt\bin\issues.json" '[{"number":1,"body":"","milestone":{"number":1,"title":"M"}},{"number":2,"body":"","milestone":{"number":1,"title":"M"}},{"number":3,"body":"Depends on #1","milestone":{"number":1,"title":"M"}},{"number":4,"body":"","milestone":null}]'
@@ -349,6 +349,76 @@ Remove-Item $rt -Recurse -Force
 Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'gates.ps1', 'claude -p') $true
 Check 'run command: retry, close-out and every summary result are named' ((@('fewer than 3', 'Start-Sleep 900', '60 relaunches', 'precheck again', '-MaxIssues 0', '-CloseoutRounds 0', 'merged PR #P', 'already merged', 'blocked external', 'parked', 'held by another session', 'split into', 'investigated, closed', 'waiting on #', 'not launched: limit', 'show the error line and stop') | Where-Object { -not $run.Contains($_) }) -join ',') ''
 Check 'run command: never merges or releases' ($run -match 'gate\.ps1|gh pr merge|claim\.ps1') $false
+
+# --- commands: /ai-workflow:check and /ai-workflow:cleanup ---
+$check = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'commands\check.md')
+$clean = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'commands\cleanup.md')
+Check 'check command: temp folder, snapshot, copy, audit, compare, only then the issue' (Test-Order $check 'NewGuid', 'Get-FileHash', 'ls-files -co --exclude-standard', 'code-audit', 'ai-workflow:investigator', 'Compare-Object', 'gh issue create', 'Remove-Item') $true
+Check 'check command: the plan says what was audited' (Test-Order $check 'Audited:', 'local changes:', '(local change)') $true
+Check 'check command: a clean audit still files its plan, then closes it' (Test-Order $check 'gh issue create', 'No step: nothing to clean up.', 'file it the same way', 'gh issue close <url>', 'the issue URL') $true
+Check 'check command: the plan is marked blocked, so run and issue leave it to cleanup' (Test-Order $check 'gh issue create', "gh issue comment <url> --body 'BLOCKED: external: a cleanup plan runs only through /ai-workflow:cleanup", 'unblocks when this issue is closed', 'Remove-Item') $true
+Check 'cleanup command: a plan that kept nothing is closed' (Test-Order $clean 'nothing was kept', 'gh issue close N', 'Else write a body file') $true
+Check 'check command: never claims, commits or merges' ($check -match 'claim\.ps1|gate\.ps1|git commit|git push|gh pr') $false
+Check 'check command: reuses the code-audit skill, no checklist of its own' ($check -match 'Skill tool' -and $check -match 'the code-audit skill is not available' -and $check -notmatch '### Agent' -and @($check -split '\r?\n').Count -le 30) $true
+Check 'cleanup command: claim, baseline, tests, steps, PR, gate, release, in order' (Test-Order $clean 'Cleanup plan:', 'not a cleanup plan', 'state merged', 'claim.ps1 -Issue N', 'ls-remote --exit-code', 'cleanup step <k>:', 'commits after the last such revert', '.ai/checks.sh', 'status --porcelain` not empty', 'tests fail before any change', 'STALE:', 'leave it uncommitted', 'add -A', 'git -C W write-tree', 'still prints `$i`', 'git -C W commit', 'push -u origin issue-N', 'reset --hard $s', 'tests fail after reverting', 'After:', 'gh pr create', 'gh pr edit', 'step 7', 'headRefOid', '-Merge', 'HEAD:', '-Release') $true
+Check 'cleanup command: no clean -x, no second worktree, only the gate merges' ($clean -match '-fdx|-ffdx|worktree add|gh pr merge|--squash') $false
+
+# their one-line commands, run on a temp repo with a bare origin
+$cl = Join-Path $env:TEMP "wf-clean-$PID"; $r = "$cl\repo"; New-Item -ItemType Directory "$cl\t\src", "$r\logs" -Force | Out-Null
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+git init -q --bare "$cl\origin"; git -C $r init -q; git -C $r config user.email t@t; git -C $r config user.name t; git -C $r config core.autocrlf false
+Set-Content "$r\.gitignore" 'logs/'; Set-Content "$r\a.txt" one; Set-Content "$r\gone.txt" x; git -C $r add -A; git -C $r commit -qm A; git -C $r remote add origin "$cl\origin"; git -C $r push -q origin HEAD:master HEAD:issue-7
+$a = git -C $r rev-parse HEAD
+$odd = 'new\' + [char]0xE9 + '.txt'; New-Item -ItemType Directory "$r\new" | Out-Null
+Set-Content "$r\a.txt" edited; Set-Content -LiteralPath "$r\$odd" u; Set-Content "$r\logs\keep.txt" keep; Remove-Item "$r\gone.txt"
+function Fill([string]$s) { $s -creplace '(?<![\w$])R(?!\w)', $r -creplace '(?<![\w$])T(?!\w)', "$cl\t" -creplace '(?<![\w$])A(?!\w)', "$cl\t\src" }
+$snap = [scriptblock]::Create((Fill (Snippet 'Get-FileHash' $check)))
+function Snap { & $snap; (Get-Content -Raw "$cl\t\before.txt") }
+$s1 = Snap; $enc = [Console]::OutputEncoding
+& ([scriptblock]::Create((Fill (Snippet 'ls-files -co' $check)))); [Console]::OutputEncoding = $enc
+Check 'check copy: edits and untracked files, nothing ignored, deleted or of git' "$(Get-Content "$cl\t\src\a.txt")|$(Test-Path -LiteralPath "$cl\t\src\$odd")|$(@('logs', 'gone.txt', '.git' | Where-Object { Test-Path "$cl\t\src\$_" }).Count)" 'edited|True|0'
+Set-Content "$cl\t\src\Cargo.lock" x
+Check 'check snapshot: a write to the copy changes nothing in the repo' ((Snap) -ceq $s1) $true
+Set-Content "$r\logs\keep.txt" changed
+Check 'check snapshot: an edit to an ignored file shows' ((Snap) -ceq $s1) $false
+
+function CleanLine([string]$marker) { [scriptblock]::Create(((Snippet $marker $clean) -replace '(?<![\w$])W(?!\w)', $r -replace '<default>', 'master')) }
+git -C $r checkout -qf -B issue-7 $a; Set-Content "$r\b.txt" local; git -C $r add -A; git -C $r commit -qm local; Set-Content "$r\a.txt" dirty; Set-Content "$r\u.txt" x
+$out = & (CleanLine 'ls-remote')
+Check 'cleanup baseline: origin/issue-N, local commits and leftovers dropped, ignored files kept' "$out|$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)|$(Get-Content "$r\logs\keep.txt")" "BASELINE: origin/issue-7|$a||changed"
+git -C $r push -q origin --delete issue-7; git -C $r commit -qm B --allow-empty
+$out = & (CleanLine 'ls-remote')
+Check 'cleanup baseline: no remote branch, the default branch' "$out|$(git -C $r rev-parse HEAD)" "BASELINE: origin/master|$a"
+$s = $a; Set-Content "$r\a.txt" step; git -C $r add -A; Set-Content "$r\u.txt" x; git -C $r commit -qm step; New-Item -ItemType Directory "$r\n" | Out-Null; Set-Content "$r\n\u.txt" x
+& (CleanLine 'reset --hard $s')
+Check 'cleanup revert: committed and untracked changes gone, ignored files kept' "$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)|$(Get-Content "$r\logs\keep.txt")" "$a||changed"
+Set-Content "$r\a.txt" kept; Set-Content "$r\added.txt" x; git -C $r add -A; git -C $r commit -qm kept
+& (CleanLine 'revert all')
+Check 'cleanup after fails: the pushed branch is back to the default tree, history kept' "$(git -C $r diff --name-only $a origin/issue-7)|$(git -C $r rev-list --count "$a..origin/issue-7")|$(git -C $r status --porcelain)" '|2|'
+Set-Content "$r\a.txt" again; git -C $r commit -qam again; git -C $r remote set-url origin "$cl\none"
+$e = try { & (CleanLine 'revert all'); 'no throw' } catch { "$_" }; git -C $r remote set-url origin "$cl\origin"
+Check 'cleanup after fails: a revert that does not reach origin throws' $e 'revert not on origin/issue-7'
+
+# step 5's decisions through its own commands; the test X fails on "bad" in a.txt or the ignored logs/keep.txt, "litter" makes it write a file, "stage" stage a change to .ai/checks.sh
+function X { $c = Get-Content "$r\a.txt"; if ($c -eq 'litter') { Set-Content "$r\out.txt" x }; if ($c -eq 'stage') { New-Item -ItemType Directory "$r\.ai" -Force | Out-Null; Set-Content "$r\.ai\checks.sh" 'exit 0'; git -C $r add .ai }; @("$r\a.txt", "$r\logs\keep.txt" | Where-Object { (Get-Content $_) -eq 'bad' } | ForEach-Object { "FAIL $_" })[0] }
+function Step([scriptblock]$change) {
+    $s = git -C $r rev-parse HEAD; & $change; & (CleanLine 'reset --soft $s')
+    & (CleanLine 'diff --cached --quiet $s'); if (-not $LASTEXITCODE) { & (CleanLine 'reset --hard $s') | Out-Null; return 'skipped' }
+    $i = & (CleanLine 'git -C W write-tree'); & (CleanLine '-- .ai/checks.sh'); $f = if ($LASTEXITCODE) { 'FAIL checks changed' } else { X }
+    if (-not $f) { & (CleanLine 'git -C W diff --quiet'); if ($LASTEXITCODE -or (git -C $r status --porcelain) -match '^\?\?' -or (git -C $r rev-parse HEAD) -ne $s -or (& (CleanLine 'git -C W write-tree')) -ne $i) { $f = 'FAIL left behind' } }
+    if (-not $f) { git -C $r commit -qm step; return 'kept' }
+    & (CleanLine 'reset --hard $s') | Out-Null; $again = X; "$(if ($again) { 'stopped' } else { 'reverted' }): $f|$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)" -replace [regex]::Escape($s), 'S'
+}
+Set-Content "$r\logs\keep.txt" ok
+Check 'cleanup loop: a passing step is kept' (Step { Set-Content "$r\a.txt" fine }) 'kept'
+Check 'cleanup loop: no change is skipped' (Step { }) 'skipped'
+Check 'cleanup loop: a step that fails the tests is reverted, tests pass again' (Step { Set-Content "$r\a.txt" bad; Set-Content "$r\new.txt" x }) "reverted: FAIL $r\a.txt|S|"
+Check 'cleanup loop: a step that changes .ai/checks.sh is reverted' (Step { New-Item -ItemType Directory "$r\.ai" -Force | Out-Null; Set-Content "$r\.ai\checks.sh" 'exit 0' }) 'reverted: FAIL checks changed|S|'
+Check 'cleanup loop: tests that stage a change (to .ai/checks.sh) fail the step' (Step { Set-Content "$r\a.txt" stage }) 'reverted: FAIL left behind|S|'
+Check 'cleanup loop: tests that leave a file behind fail the step' (Step { Set-Content "$r\a.txt" litter }) 'reverted: FAIL left behind|S|'
+Check 'cleanup loop: still failing after the revert (ignored input changed) stops' (Step { Set-Content "$r\a.txt" bad; Set-Content "$r\logs\keep.txt" bad }) "stopped: FAIL $r\a.txt|S|"
+$ErrorActionPreference = $prev
+Remove-Item $cl -Recurse -Force
 
 # --- markdown: no control character but a leading tab, LF and CR-LF (#67: a tool turned \t, \a, \r into them) ---
 $ctrl = '(?m)^\t*[^\t\r\n]+\t|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'
