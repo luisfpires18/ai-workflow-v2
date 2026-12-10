@@ -20,5 +20,5 @@ Run every command with the PowerShell tool. No variable survives between calls, 
    - `## Cleanup plan`: numbered steps `N. <change> — <file:line> — <why>`, one commit each, deletions first, then restructuring; a step on a locally changed or untracked path ends `(local change)`;
    - `## Acceptance criteria`: `- [ ] The tests pass after every kept step.`
 
-   Then `gh issue create --title "Cleanup plan: <repository folder> <yyyy-MM-dd>" --body-file 'T\body.md'` (the date from `Get-Date -Format yyyy-MM-dd`), then `Remove-Item -Recurse -Force 'T'` (only `T`). With no finding left, file nothing and say so.
+   Then `gh issue create --title "Cleanup plan: <repository folder> <yyyy-MM-dd>" --body-file 'T\body.md'` (the date from `Get-Date -Format yyyy-MM-dd`), then `Remove-Item -Recurse -Force 'T'` (only `T`). With no finding left, the plan is `No step: nothing to clean up.`; file it the same way, then `gh issue close <url> --comment 'Nothing to clean up.'`.
 7. Final message: `<n> files, unchanged` (the lines of the snapshot) and the issue URL.
