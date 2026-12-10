@@ -100,11 +100,10 @@ function Invoke-Issue([int]$issue, $lock) {
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
         if (-not $reason) {
             foreach ($try in 1, 2) { if ((Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools) -ne -1) { break } }   # timed out: a fresh session continues the branch, once
-            if ((Get-Result "$base-$($tier.prompt).log" 'RESULT') -eq 'needs-human') { $reason = 'The session needs a human decision; its question is on the issue.' }
-        }
-        $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
-        if (-not $reason -and -not $pr -and (Get-Issue $issue).state -eq 'OPEN') {
-            $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)."
+            $human = (Get-Result "$base-$($tier.prompt).log" 'RESULT') -eq 'needs-human'
+            $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
+            $ok = $human -or $pr -or (Get-Issue $issue).state -ne 'OPEN'; Save-Metric 'accept' @{ ok = [bool]$ok }   # an exit 0 that left no PR and the issue open failed
+            if ($human) { $reason = 'The session needs a human decision; its question is on the issue.' } elseif (-not $ok) { $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)." }
         }
         if (-not $reason -and $pr) { $reason = Invoke-PrLoop $issue $pr $tier $model $issueText $base }
         if ($reason) { Park $issue $reason $base }

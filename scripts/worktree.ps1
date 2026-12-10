@@ -50,5 +50,5 @@ function Exit-Worktree($lock) {
             else { git -C $source worktree remove --force $Repo; if ($LASTEXITCODE -ne 0) { Say "COULD NOT REMOVE THE WORKTREE (A PROGRAM MAY HOLD FILES OPEN): $Repo" } }
             $script:Repo = ''
         }
-    } finally { Unlock-Work $lock; try { $rp = "$env:LOCALAPPDATA\ai-analysis\record.py"; if (Test-Path $rp) { Start-Process python "`"$rp`" ingest" -WindowStyle Hidden } } catch {} }   # metrics of the sessions that never pass Invoke-Agent
+    } finally { Unlock-Work $lock; try { $rp = "$env:LOCALAPPDATA\ai-analysis\record.py"; if (Test-Path $rp) { Start-Process python "`"$rp`" ingest" -WindowStyle Hidden -WorkingDirectory (Split-Path $rp) } } catch {} }   # metrics of the sessions that never pass Invoke-Agent
 }

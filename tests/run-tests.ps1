@@ -111,7 +111,7 @@ Remove-Item $tk -Recurse -Force; Remove-Item $log -ErrorAction SilentlyContinue
 $mt = Join-Path $env:TEMP "wf-metrics-$PID"; $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"; $rp = "$env:LOCALAPPDATA\ai-analysis\record.py"
 New-Item -ItemType Directory -Force "$mt\bin", (Split-Path $rp) | Out-Null; $log = "$mt\step.log"; $oldPath = $env:PATH; $env:PATH = "$mt\bin;$env:PATH"
 Set-Content "$mt\bin\claude.cmd" "@echo off`r`necho %*`r`nif exist `"%~dp0slow`" ping -n 60 127.0.0.1 >nul`r`nexit /b 3"
-$fake = "import sys; open(r'$mt\calls.txt', 'a').write(' '.join(sys.argv[1:]) + '\n')"
+$fake = "import os, sys; open(r'$mt\calls.txt', 'a').write(' '.join(sys.argv[1:] + [os.getcwd()]) + '\n')"
 function Step-Agent([string]$cmd = 'claude -p --model haiku', [int]$timeout = 30) { Remove-Item "$spool\*" -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 7; $t0 = Get-Date; $code = Invoke-Agent $cmd '' $log $timeout $env:TEMP; $global:took = ((Get-Date) - $t0).TotalSeconds; "$code|$LASTEXITCODE" }
 function Spooled([string]$ext) { $f = @(Get-ChildItem $spool -Filter "*$ext" -ErrorAction SilentlyContinue); if ($f.Count -eq 1) { Get-Content -Raw $f[0].FullName } }
 Check 'metrics: without a recorder the command is unchanged and nothing is spooled' "$(Step-Agent)|$((Get-Content $log) -match 'session-id')|$(Test-Path $spool)" '3|7|False|False'
@@ -121,7 +121,7 @@ Check 'metrics: the exit code is the agent''s and nothing else changes' $r '3|7'
 Check 'metrics: start and end of one id, with the code' "$((Spooled '.start.json' | ConvertFrom-Json).id -eq $end.id)|$($end.code)|$($end.cmd)|$($end.timeout)" 'True|3|claude -p --model haiku|30'
 Check 'metrics: claude runs under that id, and the copy holds only what this run wrote' "$($out.Trim())" "-p --model haiku --session-id $($end.id)"
 for ($i = 0; $i -lt 100 -and -not (Test-Path "$mt\calls.txt"); $i++) { Start-Sleep -Milliseconds 100 }
-Check 'metrics: the recorder is started to drain' "$(@(Get-Content "$mt\calls.txt")[0])" 'drain'
+Check 'metrics: the recorder is started to drain, in its own folder so no worktree is held open' "$(@(Get-Content "$mt\calls.txt")[0])" "drain $(Split-Path $rp)"
 Save-Metric 'accept' @{ ok = $false }
 Check 'metrics: the caller''s verdict joins the same id' "$((Spooled '.accept.json' | ConvertFrom-Json).ok)|$(Test-Path "$spool\$($end.id).accept.json")" 'False|True'
 $r = Step-Agent 'findstr nomatch'; Save-Metric 'accept' @{ ok = $true }
