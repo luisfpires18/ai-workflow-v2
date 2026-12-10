@@ -4,6 +4,7 @@ $scripts = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts'
 . (Join-Path $scripts 'lib.ps1')
 $fail = 0
 $ownerLa = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $env:TEMP "wf-la-$PID"; New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null   # no test writes the owner's logs or metrics
+try {
 function Check([string]$name, $actual, $expected) {
     if ("$actual" -eq "$expected") { Write-Host "ok   $name" }
     else { Write-Host "FAIL ${name}: got '$actual', expected '$expected'"; $script:fail++ }
@@ -469,5 +470,5 @@ Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\r
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
 Check 'budget: scripts and prompts at most 1000 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 1000) $true
 
-Remove-Item $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $ownerLa
+} finally { Remove-Item $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $ownerLa }
 if ($fail) { Write-Host "$fail failed"; exit 1 } else { Write-Host 'all passed' }
