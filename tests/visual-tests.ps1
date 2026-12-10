@@ -350,7 +350,7 @@ function Rule($match, $say = '', $answer = $null, $code = 0, $n = $null) { @{ ma
 function Behave([object[]]$rules) { $global:rules = $rules; $global:cmds = @(); $global:sleeps = 0 }
 function Start-Sleep { $global:sleeps++ }
 function Invoke-Agent($CommandLine, $Prompt, $Log) {
-    $global:cmds += $CommandLine
+    $global:cmds += $CommandLine; $script:mx = @{ id = "m$($global:cmds.Count)" }   # so that the callers' verdicts are spooled
     $r = $global:rules | Where-Object { $CommandLine -match $_.match -and ($null -eq $_.n -or $_.used -lt $_.n) } | Select-Object -First 1
     if (-not $r) { Add-Content $Log 'no rule'; return 1 }
     $r.used++; Add-Content $Log $r.say
@@ -438,7 +438,15 @@ Check 'chain: failures that are no limit do not wait' "[$($r.who)]|$global:sleep
 Behave @((Rule 'model fable' $q 0), (Rule 'model opus' 'boom' $null 1)); Set-Content "$tmp\ch$($n + 1)-p0-1.log.answer" stale
 $r = Chain 'claude fable medium'
 Check 'chain: fable at quota then opus failing is no answer, a stale answer is ignored' "[$($r.who)]|$($global:cmds.Count)" '[]|2'
-Remove-Item function:Rule, function:Behave, function:Invoke-Agent, function:Start-Sleep
+$spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
+function Accepted([scriptblock]$call) { Remove-Item "$spool\*" -ErrorAction SilentlyContinue; $null = & $call; @(Get-ChildItem $spool -Filter *.accept.json | ForEach-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).ok }) -join ',' }
+$got = foreach ($a in 'no verdict here', 'VERDICT: accept') { Behave @((Rule '^codex' '' $a)); Accepted { Chain 'codex' 'VERDICT' }; Behave @((Rule '^codex' '' $a), (Rule '^agy ' '' $a), (Rule '^claude ')); Accepted { Get-Verdict 'p' "$tmp\acc$([guid]::NewGuid())" 'X', 'Y' -Round 1 } }
+Check 'metrics: chain and review say whether the answer counted' ($got -join ' ') 'False False,False,False True True,True'
+$got = foreach ($a in 'nothing', "BRIEF-START`nfacts`nBRIEF-END") { Behave @((Rule '^agy ' '' $a), (Rule '^codex' '' $a)); Accepted { Get-Brief 1 't' "$tmp\acc$([guid]::NewGuid())" } }
+Check 'metrics: so does the investigation' ($got -join ' ') 'False,False True'
+$got = foreach ($a in @(@('', $good, 0), @('', 'VERDICT: reject', 0), @('boom', $null, 1), @($q, $null, 0), @('', "SEEN 1: 1.png ok`nVERDICT: accept", 0))) { Behave @((Rule '^codex' $a[0] $a[1] $a[2])); Accepted { Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\acc$([guid]::NewGuid())" -installed @('codex') } }
+Check 'metrics: so does the visual review: accept and reject count; failed, unavailable and incomplete do not' ($got -join ' ') 'True True False False False'
+Remove-Item function:Rule, function:Behave, function:Invoke-Agent, function:Start-Sleep, function:Accepted; Remove-Item $spool -Recurse -Force; $script:mx = $null
 
 # --- agent.ps1 as a process, with fake agy, codex and claude on PATH ---
 $bin = "$tmp\agentbin"; New-Item -ItemType Directory $bin -Force | Out-Null; $calls = "$bin\calls.log"

@@ -14,6 +14,15 @@ function Start-Holder([string]$body, [string]$ready) {   # a second PowerShell t
 }
 Push-Location $source
 
+# --- a release starts the metrics ingest, and never depends on it ---
+$rp = "$env:LOCALAPPDATA\ai-analysis\record.py"; $calls = "$wt\calls.txt"; New-Item -ItemType Directory -Force (Split-Path $rp) | Out-Null
+Set-Content $rp "import os, sys; open(r'$calls', 'a').write(' '.join(sys.argv[1:] + [os.getcwd()]) + '\n')"
+Exit-Worktree (Lock-Work 'issue-3'); for ($i = 0; $i -lt 100 -and -not (Test-Path $calls); $i++) { Start-Sleep -Milliseconds 100 }
+Check 'metrics: a release starts an ingest in the recorder''s folder and frees the lock' "$(Get-Content $calls)|$($null -ne ($l = Lock-Work 'issue-3'))" "ingest $(Split-Path $rp)|True"; Unlock-Work $l
+Remove-Item $calls; $held = Lock-Work 'issue-3'; $oldPath = $env:PATH; $env:PATH = Split-Path (Get-Command git).Source; Exit-Worktree $held; $env:PATH = $oldPath
+$l = Lock-Work 'issue-3'; Start-Sleep 5
+Check 'metrics: without python the lock is still freed, and nothing runs' "$($null -ne $l)|$(Test-Path $calls)" 'True|False'; Unlock-Work $l
+Remove-Item (Split-Path $rp) -Recurse -Force
 # --- lock contention and stale lock ---
 $a = Lock-Work 'issue-5'; $b = Lock-Work 'issue-5'; $c = Lock-Work 'issue-6'
 Check 'lock: a second holder of the same issue is refused' "$($null -eq $b)" 'True'
@@ -118,6 +127,17 @@ $global:done = $true; $global:report = 'Milestone report: M1'; Invoke-Closeouts
 Check 'close-out: report already filed under the lock, no run' $global:runs 0
 $global:report = ''; Invoke-Closeouts
 Check 'close-out: done, no report: one run' $global:runs 1
+# an implementation that exits 0 with no PR and the issue still open is spooled as a failed run
+$ForceSize = 'small'; $tiers = @{ small = @{ prompt = 'implement-issue'; pr = $true; model = 'sonnet'; step = 'I', 'I' } }; $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
+function Exit-Worktree { }; function Get-Prompt { 'p' }; function Invoke-PrLoop { '' }; function Invoke-Claude { $script:mx = @{ id = "impl$PID" } }; function Park { $global:calls += 'park' }
+function gh { if ("$args" -match '^pr list') { $global:pr } }; function Get-Issue { $r = $global:info; $global:info = [pscustomobject]@{ state = $global:after }; $r }
+foreach ($c in @(@{ pr = ''; after = 'OPEN'; want = 'False|park' }, @{ pr = '7'; after = 'OPEN'; want = 'True|' }, @{ pr = ''; after = 'CLOSED'; want = 'True|' })) {
+    $global:calls = @(); $global:pr = $c.pr; $global:after = $c.after; $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
+    Invoke-Issue 41 (Lock-Work 'issue-41')
+    Check "metrics: an implementation with PR '$($c.pr)' and the issue $($c.after) counts as ok" "$((Get-Content -Raw "$spool\impl$PID.accept.json" -ErrorAction SilentlyContinue | ConvertFrom-Json).ok)|$($global:calls -join ',')" $c.want
+    Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
+}
+$script:mx = $null; $ForceSize = ''; Remove-Item function:Exit-Worktree, function:Get-Prompt, function:Invoke-PrLoop
 Remove-Item function:gh, function:Get-Issue, function:Invoke-Claude, function:Park, function:Test-MilestoneDone, function:Enter-Worktree
 
 # --- claim: a Claude session (a fake claude.exe running a driver) holds an issue until it releases it or dies ---
