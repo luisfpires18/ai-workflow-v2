@@ -444,6 +444,8 @@ $got = foreach ($a in 'no verdict here', 'VERDICT: accept') { Behave @((Rule '^c
 Check 'metrics: chain and review say whether the answer counted' ($got -join ' ') 'False False,False,False True True,True'
 $got = foreach ($a in 'nothing', "BRIEF-START`nfacts`nBRIEF-END") { Behave @((Rule '^agy ' '' $a), (Rule '^codex' '' $a)); Accepted { Get-Brief 1 't' "$tmp\acc$([guid]::NewGuid())" } }
 Check 'metrics: so does the investigation' ($got -join ' ') 'False,False True'
+$got = foreach ($a in @(@('', $good, 0), @('', 'VERDICT: reject', 0), @('boom', $null, 1), @($q, $null, 0), @('', "SEEN 1: 1.png ok`nVERDICT: accept", 0))) { Behave @((Rule '^codex' $a[0] $a[1] $a[2])); Accepted { Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\acc$([guid]::NewGuid())" -installed @('codex') } }
+Check 'metrics: so does the visual review: accept and reject count; failed, unavailable and incomplete do not' ($got -join ' ') 'True True False False False'
 Remove-Item function:Rule, function:Behave, function:Invoke-Agent, function:Start-Sleep, function:Accepted; Remove-Item $spool -Recurse -Force; $script:mx = $null
 
 # --- agent.ps1 as a process, with fake agy, codex and claude on PATH ---
