@@ -392,6 +392,24 @@ Check 'cleanup revert: committed and untracked changes gone, ignored files kept'
 Set-Content "$r\a.txt" kept; Set-Content "$r\added.txt" x; git -C $r add -A; git -C $r commit -qm kept
 & (CleanLine 'revert all')
 Check 'cleanup after fails: the pushed branch is back to the default tree, history kept' "$(git -C $r diff --name-only $a origin/issue-7)|$(git -C $r rev-list --count "$a..origin/issue-7")|$(git -C $r status --porcelain)" '|2|'
+
+# step 5's decisions through its own commands; the test X fails on "bad" in a.txt or the ignored logs/keep.txt, and "litter" makes it write a file
+function X { if ((Get-Content "$r\a.txt") -eq 'litter') { Set-Content "$r\out.txt" x }; @("$r\a.txt", "$r\logs\keep.txt" | Where-Object { (Get-Content $_) -eq 'bad' } | ForEach-Object { "FAIL $_" })[0] }
+function Step([scriptblock]$change) {
+    $s = git -C $r rev-parse HEAD; & $change; & (CleanLine 'reset --soft $s')
+    & (CleanLine 'diff --cached --quiet $s'); if (-not $LASTEXITCODE) { & (CleanLine 'reset --hard $s') | Out-Null; return 'skipped' }
+    & (CleanLine '-- .ai/checks.sh'); $f = if ($LASTEXITCODE) { 'FAIL checks changed' } else { X }
+    if (-not $f) { & (CleanLine 'git -C W diff --quiet'); if ($LASTEXITCODE -or (git -C $r status --porcelain) -match '^\?\?') { $f = 'FAIL left behind' } }
+    if (-not $f) { git -C $r commit -qm step; return 'kept' }
+    & (CleanLine 'reset --hard $s') | Out-Null; $again = X; "$(if ($again) { 'stopped' } else { 'reverted' }): $f|$(git -C $r rev-parse HEAD)|$(git -C $r status --porcelain)" -replace [regex]::Escape($s), 'S'
+}
+Set-Content "$r\logs\keep.txt" ok
+Check 'cleanup loop: a passing step is kept' (Step { Set-Content "$r\a.txt" fine }) 'kept'
+Check 'cleanup loop: no change is skipped' (Step { }) 'skipped'
+Check 'cleanup loop: a step that fails the tests is reverted, tests pass again' (Step { Set-Content "$r\a.txt" bad; Set-Content "$r\new.txt" x }) "reverted: FAIL $r\a.txt|S|"
+Check 'cleanup loop: a step that changes .ai/checks.sh is reverted' (Step { New-Item -ItemType Directory "$r\.ai" -Force | Out-Null; Set-Content "$r\.ai\checks.sh" 'exit 0' }) 'reverted: FAIL checks changed|S|'
+Check 'cleanup loop: tests that leave a file behind fail the step' (Step { Set-Content "$r\a.txt" litter }) 'reverted: FAIL left behind|S|'
+Check 'cleanup loop: still failing after the revert (ignored input changed) stops' (Step { Set-Content "$r\a.txt" bad; Set-Content "$r\logs\keep.txt" bad }) "stopped: FAIL $r\a.txt|S|"
 $ErrorActionPreference = $prev
 Remove-Item $cl -Recurse -Force
 
