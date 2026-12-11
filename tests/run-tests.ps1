@@ -86,6 +86,22 @@ Check 'lint: plain heading with text passes' (Test-HasCriteria "Acceptance crite
 Check 'lint: no criteria fails' (Test-HasCriteria "Please make it better") $false
 Check 'lint: empty criteria section fails' (Test-HasCriteria "### Acceptance criteria`n`n### Test command`n`nmake test") $false
 
+# --- preflight.ps1 against a fake gh ---
+function gh { $global:issuesJson }
+$ok = "### Type`n`nImplementation`n`n### Size`n`nSmall`n`n### Risk`n`nLow`n`n### Goal`n`nIt works`n`n### Acceptance criteria`n`n- [ ] It works`n"
+function Issue([int]$n, [string]$body, [string]$state = 'OPEN', [string[]]$labels = @()) { @{ number = $n; state = $state; body = $body; labels = @($labels | ForEach-Object { @{ name = $_ } }); milestone = $null } }
+function Pre { $global:issuesJson = ConvertTo-Json -Depth 5 -InputObject @($args); @(& (Join-Path $scripts 'preflight.ps1') -Repo $PSScriptRoot) -join '|' }
+Check 'preflight: valid issue is silent' (Pre (Issue 1 $ok)) ''
+Check 'preflight: no criteria can be formalised' (Pre (Issue 1 'Add a login page')) '#1 missing-criteria'
+Check 'preflight: empty body is invalid' (Pre (Issue 1 '')) '#1 invalid: empty body'
+Check 'preflight: empty form field is invalid' (Pre (Issue 1 "### Type`n`nImplementation`n`n### Size`n`nSmall`n`n### Risk`n`nLow`n`n### Goal`n`n_No response_`n`n### Acceptance criteria`n`n- [ ] x`n")) '#1 invalid: Goal is empty'
+Check 'preflight: circular dependencies are both invalid' (Pre (Issue 1 "$ok`nDepends on #2") (Issue 2 "$ok`nDepends on #1")) '#1 invalid: circular dependency|#2 invalid: circular dependency'
+Check 'preflight: unknown dependency is invalid' (Pre (Issue 1 "$ok`nDepends on #9")) '#1 invalid: depends on unknown #9'
+Check 'preflight: closed dependency is fine' (Pre (Issue 1 "$ok`nDepends on #2") (Issue 2 $ok 'CLOSED')) ''
+Check 'preflight: no-dependencies with a dependency conflicts' (Pre (Issue 1 "$ok`nDepends on #2" 'OPEN' 'no-dependencies') (Issue 2 $ok)) '#1 invalid: labels conflict: no-dependencies with a dependency or blocked'
+Check 'preflight: invalid issues do not hide valid ones' (Pre (Issue 1 '') (Issue 2 $ok)) '#1 invalid: empty body'
+Remove-Item function:gh
+
 # --- lib.ps1 ---
 $log = Join-Path $env:TEMP "wf-test-$PID.log"
 Set-Content $log "prompt echo`nVERDICT: reject`nfindings`n**VERDICT: Accept**`ntokens used"
@@ -216,7 +232,7 @@ Remove-Item function:gh
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'preflight.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }

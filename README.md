@@ -28,7 +28,7 @@ then, per milestone with no open issue left:
 ## Hard rules
 
 Enforced by the script, not by prose:
-- An issue without acceptance criteria is parked, not worked.
+- An issue without acceptance criteria is parked, not worked. `/run` first checks every open issue in scope (`scripts/preflight.ps1`): invalid ones (empty fields, unknown or circular dependencies, conflicting labels) are reported and skipped, missing criteria are written by the orchestrator from the issue's own scope.
 - A standard issue is implemented only after its plan is accepted by a reviewer.
 - Only the runner merges, and only after the project checks, CI and (standard) an accepted review.
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
