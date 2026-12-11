@@ -143,31 +143,23 @@ $global:done = $true; $global:report = 'Milestone report: M1'; Invoke-Closeouts
 Check 'close-out: report already filed under the lock, no run' $global:runs 0
 $global:report = ''; Invoke-Closeouts
 Check 'close-out: done, no report: one run' $global:runs 1
-# an implementation that exits 0 with no PR and the issue still open is spooled as a failed run
-$ForceSize = 'small'; $tiers = @{ small = @{ prompt = 'implement-issue'; pr = $true; model = 'sonnet'; step = 'I', 'I' } }; $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
-function Exit-Worktree { }; function Get-Prompt { 'p' }; function Invoke-PrLoop { '' }; function Invoke-Claude { $script:mx = @{ id = "impl$PID" } }; function Park { $global:calls += 'park' }
-function gh { if ("$args" -match '^pr list') { $global:pr } }; function Get-Issue { $r = $global:info; $global:info = [pscustomobject]@{ state = $global:after }; $r }
-foreach ($c in @(@{ pr = '7'; after = 'OPEN'; want = 'True|' }, @{ pr = ''; after = 'CLOSED'; want = 'True|' })) {
-    $global:calls = @(); $global:pr = $c.pr; $global:after = $c.after; $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
-    Invoke-Issue 41 (Lock-Work 'issue-41')
-    Check "metrics: an implementation with PR '$($c.pr)' and the issue $($c.after) counts as ok" "$((Get-Content -Raw "$spool\impl$PID.accept.json" -ErrorAction SilentlyContinue | ConvertFrom-Json).ok)|$($global:calls -join ',')" $c.want
-    Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
-}
-# run loop paths: the stub session writes its log line and returns its exit code
-function Invoke-PrLoop { $global:calls += 'prloop'; '' }
-function Invoke-Claude { param($p, $log, $model) $global:runs++; $global:models += $model; $global:prompts += $p; if ($global:line) { Set-Content $log $global:line }; $global:code }
-function gh { if ("$args" -match '^pr list' -and $global:runs -ge $global:prAt) { '7' } }
+# investigation and large never park: sessions until the issue is closed, five on the tier model, then opus; a session that leaves it open is spooled as failed
+$tiers = @{ investigation = @{ prompt = 'investigate'; model = 'sonnet'; step = 'I', 'I' }; small = @{} }; $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
+function Exit-Worktree { }; function Get-Prompt { 'p' }; function Park { $global:calls += 'park' }; function Invoke-Handoff { $global:calls += "handoff $args" }
+function Get-Issue { if ($global:first) { $global:first = $false; return [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null } }; [pscustomobject]@{ state = $(if ($global:runs -ge $global:closeAt) { 'CLOSED' } else { 'OPEN' }) } }
+function Invoke-Claude { param($p, $log, $model) $script:mx = @{ id = "impl$PID" }; $global:runs++; $global:models += $model; $global:prompts += $p; if ($global:line) { Set-Content $log $global:line } }
 foreach ($c in @(
-        @{ n = 'needs-human: asked again to decide, then the PR step'; line = 'RESULT: needs-human'; code = 0; prAt = 3; want = '3|prloop|sonnet|True' },
-        @{ n = 'no result: five on the tier model, then opus until a PR'; line = ''; code = -1; prAt = 8; want = '8|prloop|opus|False' },
-        @{ n = 'done run with a PR reaches the PR step'; line = 'RESULT: done'; code = 0; prAt = 2; want = '2|prloop||False' })) {   # runs: one triage, then the implementation
-    $global:runs = 0; $global:calls = @(); $global:models = @(); $global:prompts = @(); $global:prAt = $c.prAt; $global:line = $c.line; $global:code = $c.code; $global:after = 'OPEN'
-    $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
-    Invoke-Issue 42 (Lock-Work 'issue-42')
-    Check "run loop: $($c.n)" "$global:runs|$($global:calls -join ',')|$(if ($global:runs -gt 2) { $global:models[-1] })|$($global:prompts[-1] -match 'No human will answer')" $c.want
+        @{ n = 'closed by the first session'; size = 'investigation'; line = 'RESULT: done'; closeAt = 1; want = '1||sonnet|False|True' },
+        @{ n = 'needs-human: asked again to decide'; size = 'investigation'; line = 'RESULT: needs-human'; closeAt = 2; want = '2||sonnet|True|False' },
+        @{ n = 'no result: five on the tier model, then opus'; size = 'investigation'; line = ''; closeAt = 7; want = '7||opus|False|False' },
+        @{ n = 'small goes to /ai-workflow:issue once the lock is released'; size = 'small'; line = ''; closeAt = 0; want = '0|handoff 43|||' })) {
+    $ForceSize = $c.size; $global:first = $true; $global:runs = 0; $global:calls = @(); $global:models = @(); $global:prompts = @(); $global:closeAt = $c.closeAt; $global:line = $c.line
+    Invoke-Issue 43 (Lock-Work 'issue-43')
+    $ok = (Get-Content -Raw "$spool\impl$PID.accept.json" -ErrorAction SilentlyContinue | ConvertFrom-Json).ok
+    Check "run loop: $($c.n)" "$global:runs|$($global:calls -join ',')|$(if ($global:runs) { $global:models[-1] })|$(if ($global:runs) { $global:prompts[-1] -match 'No human will answer' })|$ok" $c.want
     Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
 }
-$script:mx = $null; $ForceSize = ''; Remove-Item function:Exit-Worktree, function:Get-Prompt, function:Invoke-PrLoop
+$script:mx = $null; $ForceSize = ''; Remove-Item function:Exit-Worktree, function:Get-Prompt, function:Invoke-Handoff
 Remove-Item function:gh, function:Get-Issue, function:Invoke-Claude, function:Park, function:Test-MilestoneDone, function:Enter-Worktree
 
 # --- claim: a Claude session (a fake claude.exe running a driver) holds an issue until it releases it or dies ---

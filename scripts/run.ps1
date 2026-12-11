@@ -1,6 +1,6 @@
 # Autonomous loop over GitHub issues. Every step is a fresh agent process, so no context builds up.
-# Per issue, by size: investigation (findings, no PR) | small (implement, CI, merge) |
-# standard (plan, plan review, implement, CI, review, fix, merge) | large (split into child issues).
+# Per issue, by size: investigation (findings, no PR) | large (split into child issues) |
+# small and standard: handed to /ai-workflow:issue (plan, review ladder, testers, merge gate).
 # Usage: .\scripts\run.ps1 -Repo <target repo> [-Milestone <title or number>]
 #        .\scripts\run.ps1 -Repo <target repo> -Issue <number> [-Size small|standard|large|investigation]
 param(
@@ -28,8 +28,8 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 # What each size does. The size comes from the issue's Size or Type field, else triage.
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
-    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $false }
-    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $true; plan = $true }
+    small         = @{}   # small and standard: /ai-workflow:issue (Invoke-Handoff)
+    standard      = @{}
     large         = @{ prompt = 'split';           pr = $false; model = 'opus';   step = 'SPLITTING', 'SPLIT' }
 }
 if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
@@ -67,8 +67,19 @@ function Invoke-Closeouts {
         } finally { Exit-Worktree $lock }
     }
 }
+# Small and standard issues: /ai-workflow:issue (role agents, review ladder, testers, merge gate). Never parks: launched again while the issue is open.
+function Invoke-Handoff([int]$issue) {
+    $tools = if (Test-Path (Join-Path $source '.claude\settings.json')) { '' } else { ' --strict-mcp-config --tools Bash,Read,Edit,Write,Grep,Glob,Agent,PowerShell' }
+    for ($try = 1; (Get-Issue $issue).state -eq 'OPEN'; $try++) {
+        $log = Join-Path $logDir "issue-$issue-$(Get-Date -Format 'yyyyMMdd-HHmmss')-session$try.log"
+        $null = Invoke-Agent "claude -p `"/ai-workflow:issue $issue`" --permission-mode bypassPermissions --setting-sources project --plugin-dir `"$root`" --no-chrome$tools" '' $log ($TimeoutMin * 60) $source 'WORKING THE ISSUE'
+        if (Select-String -Path $log -Pattern 'RUNNING IN ANOTHER SESSION' -Quiet) { return }
+        if (Test-LimitHit $log) { Say "USAGE LIMIT. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60) }
+    }
+}
 # One issue, from lock to merge or park. The lock is held on entry and released on every way out.
 function Invoke-Issue([int]$issue, $lock) {
+    $handoff = $false
     try {
         $info = Get-Issue $issue
         if ($info.state -ne 'OPEN') { Say "#$issue IS NOT OPEN."; return }   # another session may have closed it since the pick
@@ -87,31 +98,24 @@ function Invoke-Issue([int]$issue, $lock) {
             return
         }
         $why = Enter-Worktree "issue-$issue"; if ($why) { Park $issue $why $base; return }   # every agent, triage included, works on the issue's branch
-        $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown, and whether the criteria need visual evidence
-        if ($unsized -or $tiers[$size].pr) { $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING' }
+        $unsized = -not $tiers.ContainsKey("$size")   # triage: the size if unknown
         if ($unsized) {
+            $null = Invoke-Claude (Get-Prompt 'triage' @{ ISSUE_TEXT = $issueText }) "$base-triage.log" 'haiku' 'TRIAGING'
             $size = Get-Result "$base-triage.log" 'SIZE'
             if (-not $tiers.ContainsKey("$size")) { $size = 'standard' }
         }
-        $tier = $tiers[$size]
-        $model = $tier.model
         Say "SIZE: $($size.ToUpper())"
-        $reason = ''                                             # non-empty = the runner parks the issue
-        if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
-        if (-not $reason) {
-            # Never parks: five sessions on the tier's model, then opus until there is a result. A timed-out session is continued by the next.
-            for ($try = 1; ; $try++) {
-                $log = "$base-$($tier.prompt)$(if ($try -gt 1) { $try }).log"; $note = if ($try -gt 1) { "`n`nAn earlier session ended without a result. $(if ($human) { 'No human will answer. Settle every open question yourself, write the choice and its reason, and finish.' } else { 'Continue from the branch with a different approach.' })" }
-                $null = Invoke-Claude ((Get-Prompt $tier.prompt @{ ISSUE = $issue }) + $note) $log $(if ($try -gt 5) { 'opus' } else { $model }) $tier.step -ProjectTools
-                $human = (Get-Result $log 'RESULT') -eq 'needs-human'
-                $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
-                $ok = $pr -or (Get-Issue $issue).state -ne 'OPEN'; Save-Metric 'accept' @{ ok = [bool]$ok }   # an exit 0 that left no PR and the issue open failed
-                if ($ok) { break }
-            }
+        if ($size -in 'small', 'standard') { $handoff = $true; return }   # /ai-workflow:issue works it under its own claim, once this lock is released
+        $tier = $tiers[$size]
+        # Never parks: five sessions on the tier's model, then opus until the issue is closed. A timed-out session is continued by the next.
+        for ($try = 1; ; $try++) {
+            $log = "$base-$($tier.prompt)$(if ($try -gt 1) { $try }).log"; $note = if ($try -gt 1) { "`n`nAn earlier session ended without a result. $(if ($human) { 'No human will answer. Settle every open question yourself, write the choice and its reason, and finish.' } else { 'Continue with a different approach.' })" }
+            $null = Invoke-Claude ((Get-Prompt $tier.prompt @{ ISSUE = $issue }) + $note) $log $(if ($try -gt 5) { 'opus' } else { $tier.model }) $tier.step -ProjectTools
+            $human = (Get-Result $log 'RESULT') -eq 'needs-human'
+            $ok = (Get-Issue $issue).state -ne 'OPEN'; Save-Metric 'accept' @{ ok = [bool]$ok }   # an exit 0 that left the issue open failed
+            if ($ok) { break }
         }
-        if (-not $reason -and $pr) { $reason = Invoke-PrLoop $issue $pr $tier $model $issueText $base }
-        if ($reason) { Park $issue $reason $base }
-    } finally { Exit-Worktree $lock }
+    } finally { Exit-Worktree $lock; if ($handoff) { Invoke-Handoff $issue } }
 }
 # Each issue runs in its own worktree under its own lock (worktree.ps1), so parallel sessions never collide.
 # The owner's folder, its branch and its uncommitted changes are never touched.

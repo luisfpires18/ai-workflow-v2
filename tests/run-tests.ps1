@@ -223,36 +223,10 @@ foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-
 $params = $ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }
 $reused = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | Where-Object { $params -contains $_.Left.VariablePath.UserPath -and $_.Left.VariablePath.UserPath -cnotin $params }
 Check 'run.ps1 never reuses a parameter name in another case' (@($reused).Count) 0
-$big = "diff --git a/x b/x`n+" + ('y' * 50) + "`ndiff --git a/z b/z`n+ok"
-Check 'Limit-Diff cuts only the oversized file' (Limit-Diff $big 40) "diff --git a/x b/x`n[diff omitted: 71 chars, too large to review here]`ndiff --git a/z b/z`n+ok"
 $root = Split-Path $PSScriptRoot -Parent
 $used = [regex]::Matches((Get-Content -Raw (Join-Path $scripts 'run.ps1')) + (Get-Content -Raw (Join-Path $scripts 'review.ps1')) + (Get-Content -Raw (Join-Path $scripts 'gates.ps1')), "(?:Get-Prompt '|prompt = ')([\w-]+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
-Check 'the plan prompt asks for evidence' ([bool]((Get-Content -Raw (Join-Path $root 'prompts\plan.md')) -match 'the evidence that proves it')) $true
 Check 'every prompt the runner names exists' (@($used | Where-Object { -not (Test-Path (Join-Path $root "prompts\$_.md")) }) -join ',') ''
-$p = Get-Prompt 'plan' @{ FINDINGS = 'F-MARK'; BRIEF = 'B-MARK' }
-Check 'runner prompts: rules, then RESULT, then findings and brief' (@('Do not merge', 'RESULT: done', 'F-MARK', 'B-MARK' | ForEach-Object { $p.IndexOf($_) }) -join ',' -match '^(\d+),(\d+),(\d+),(\d+)$' -and [int]$Matches[1] -lt [int]$Matches[2] -and [int]$Matches[2] -lt [int]$Matches[3] -and [int]$Matches[3] -lt [int]$Matches[4]) $true
-Check 'runner prompts: rule 5 still sends a question to the issue' ($p.Contains('comment the exact question on the issue and stop.')) $true
-$ruleLines = Get-Content (Join-Path $root 'prompts\rules.md')
-foreach ($n in 'plan', 'implement-issue', 'fix-review') {
-    $q = Get-Prompt $n @{}; $l = $q -split '\r?\n'
-    Check "runner prompts: $n has every rule but BLOCKED as a whole line, then RESULT, no BLOCKED" (@($ruleLines | Where-Object { $_ -cnotmatch 'BLOCKED:' -and $l -cnotcontains $_ }).Count + [int]($q -cmatch 'BLOCKED:') + [int](@($l | Where-Object { $_ -cmatch '^- End your final message with one line:' -and $_ -cmatch 'credentials or access' -and $_ -cmatch 'needs-human' }).Count -ne 1)) 0
-}
 
-# --- plan phase: major = sub-issue and a revision, minor = go on; findings never park ---
-. (Join-Path $scripts 'review.ps1')
-$global:verdicts = 'major', 'minor'; $global:calls = @()
-function gh { $global:calls += "$args" + $(if ($args -contains '--body-file') { ' ' + [IO.File]::ReadAllText($args[-1]) }); if ("$args" -match '^issue view') { '{"comments":[{"body":"## Plan"}]}' } elseif ("$args" -match '^issue create') { 'https://x/issues/7' } }
-function Get-Brief { 'b' }; function Get-Prompt { 'p' }; function Invoke-Claude { }; function Say { }; function Get-LogTail { 'F' }
-function Get-Verdict { $v, $global:verdicts = $global:verdicts; @{ verdict = $v; reviewer = 'codex'; log = 'l' } }
-Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1 'text' 'base') ''
-Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
-Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
-$pb = Join-Path $env:TEMP "wf-plan-$PID"; Set-Content "$pb-plan1.log" "question`nRESULT: needs-human"; $global:verdicts = 'accept'
-Check 'plan phase: a planner that asks a human plans again, never parks' "$(Invoke-PlanPhase 1 'text' $pb)|$($global:verdicts)" '|'
-Remove-Item "$pb-plan1.log"
-function gh { $global:calls += "$args" }; $global:calls = @()
-Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
-Remove-Item function:gh
 
 # --- worktrees, locks, resume ---
 . (Join-Path $PSScriptRoot 'worktree-tests.ps1')
@@ -269,7 +243,7 @@ $null = python (Join-Path $root 'hooks\project_plugins.py')
 $env:PATH = $oldPath; Remove-Item Env:CLAUDE_PROJECT_DIR
 Check 'project plugins: updates what it has, adds the marketplace, installs only what is enabled' ((Get-Content "$pp\calls.log" | ForEach-Object { $_.Trim() }) -join '|') 'plugin list --json|plugin update c@m --scope project|plugin marketplace list --json|plugin marketplace add o/r|plugin install a@m --scope project'
 
-# --- agents: the 8 role agents of the plugin ---
+# --- agents: the 7 role agents of the plugin ---
 # name, model, end of description, ends with a verdict (named in rules.md)
 $agents = @(
     @('investigator', 'sonnet', 'Models: Light haiku, Default sonnet, Deep opus, Complex fable. Advisors: Neon (Complex).', $false),
@@ -278,14 +252,13 @@ $agents = @(
     @('implementer', 'sonnet', 'Models: sonnet; escalation opus takes over after five blocked attempts, to completion.', $false),
     @('code-reviewer', 'fable', 'Models: fable.', $true),
     @('runtime-tester', 'sonnet', 'Models: sonnet.', $true),
-    @('functional-tester', 'sonnet', 'Models: sonnet. Advisors: Sol, Neon.', $true),
-    @('visual-tester', 'opus', 'Models: opus. Advisors: Sol, Neon.', $true)
+    @('functional-tester', 'sonnet', 'Models: sonnet. Advisors: Sol, Neon.', $true)
 )
 $rules = Get-Content (Join-Path $root 'prompts\rules.md')
 $vl = @($rules -cmatch 'VERDICT:')
 $bl = @($rules -cmatch 'BLOCKED:')
 Check 'agents: rules.md has one BLOCKED line with exactly the three kinds' "$($bl.Count)|$(([regex]::Matches($bl[0], '`([a-z-]+)`') | ForEach-Object { $_.Groups[1].Value }) -join '|')" '1|technical|invalid-plan|external'
-Check 'agents: agents/ holds exactly the 8 files' ((Get-ChildItem (Join-Path $root 'agents') -File | ForEach-Object Name | Sort-Object) -join ',') (($agents | ForEach-Object { "$($_[0]).md" } | Sort-Object) -join ',')
+Check 'agents: agents/ holds exactly the 7 files' ((Get-ChildItem (Join-Path $root 'agents') -File | ForEach-Object Name | Sort-Object) -join ',') (($agents | ForEach-Object { "$($_[0]).md" } | Sort-Object) -join ',')
 Check 'agents: rules.md has one verdict line, naming the agents that end with it' "$($vl.Count)|$(([regex]::Match($vl[0], '^- The (.+) agents end').Groups[1].Value -split ', | and ' | Sort-Object) -join ',')" "1|$((($agents | Where-Object { $_[3] } | ForEach-Object { $_[0] }) | Sort-Object) -join ',')"
 Check 'agents: the verdict lines are exactly the two literals' (([regex]::Matches($vl[0], '`(VERDICT: [^`]+)`') | ForEach-Object { $_.Groups[1].Value }) -join '|') 'VERDICT: ACCEPTED|VERDICT: NEED CHANGES'
 Check 'agents: the verdict pattern takes both and nothing near them' (@('VERDICT: ACCEPTED', 'VERDICT: NEED CHANGES') -cmatch '^VERDICT: (ACCEPTED|NEED CHANGES)$').Count 2
@@ -309,18 +282,10 @@ foreach ($n in 'implementer', 'runtime-tester', 'functional-tester') {
     $pinned = @(Get-Content (Join-Path $root "agents\$n.md") | Where-Object { $_ -match 'Tools/\*\.ref' })
     Check "toolkit: $n uses the CLIs' API.md and PASS/WAIT/FAIL lines, only if Tools/*.ref is pinned" ($pinned.Count -eq 1 -and $pinned[0] -match '^(- )?If the repo pins' -and $pinned[0] -match 'API.md`, not its source' -and $pinned[0] -match '`PASS`, `WAIT` or `FAIL`') $true
 }
-# agents/ and prompts/ are two full texts: every shared bullet of a prompt must read the same in its agent
-foreach ($p in 'implementer:implement-issue', 'planner:plan', 'investigator:brief', 'code-reviewer:review', 'plan-reviewer:plan-review') {
-    $a, $b = $p -split ':'
-    $agent = Get-Content (Join-Path $root "agents\$a.md")
-    $drift = @(Get-Content (Join-Path $root "prompts\$b.md") | Where-Object { $_ -match '^- ' } | ForEach-Object { $_ -replace '\{\{ISSUE\}\}', '<n>' } | Where-Object { $_ -notmatch '\{\{' -and $agent -cnotcontains $_ })
-    Check "drift: every bullet of prompts/$b.md is in agents/$a.md ($($drift -join ' / '))" $drift.Count 0
-}
-Check 'toolkit: the runner prompt carries the same implementer line'(@(Get-Content (Join-Path $root 'prompts\implement-issue.md') | Where-Object { $_ -match 'API.md`, not its source' }).Count) 1
 
 # --- command: /ai-workflow:issue runs the phases itself with the role agents ---
 $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
-$chains = [regex]::Matches($cmd, 'rungs: Neon `([^`]+)`, Astra `([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
+$chains = [regex]::Matches($cmd, 'rungs: Neon `([^`]+)`, Astra `([^`]+)`, Sol `([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
 $rungs = @($chains | ForEach-Object { $_.Groups | Select-Object -Skip 1 } | ForEach-Object { $_.Value -split ';' })
 Check 'issue command: advisor rungs are rungs of the review.ps1 ladder' ($chains.Count -eq 1 -and $rungs.Count -ge 4 -and -not @($rungs | Where-Object { $t, $m = $_ -split ' ', 2; $review -notmatch "$t = '$([regex]::Escape($m))'" })) $true
 $phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
@@ -338,10 +303,10 @@ Check 'issue command: an open external blocker is checked before the claim' (Tes
 Check 'issue command: claims the issue and releases it' ($cmd -match 'claim\.ps1 -Issue' -and $cmd -match 'claim\.ps1 -Issue \S+ -Release') $true
 Check 'issue command: no nested session, no runner' ($cmd -match 'claude -p' -or $cmd -match 'run\.ps1 -') $false
 $called = @([regex]::Matches($cmd, 'subagent_type: ai-workflow:([\w-]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-Check 'issue command: calls exactly the 8 role agents' ($called -join ',') (($agents | ForEach-Object { $_[0] } | Sort-Object) -join ',')
+Check 'issue command: calls exactly the 7 role agents' ($called -join ',') (($agents | ForEach-Object { $_[0] } | Sort-Object) -join ',')
 Check 'issue command: depths and the posted reason' (@('Light', 'Default', 'Deep', 'Complex', 'Depth:') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
 Check 'issue command: Light skips exactly plan review and code review' ((@($cmd -split '\r?\n' | Where-Object { $_ -cmatch 'Skipped on Light' } | ForEach-Object { ($_ -replace '^\d+\. ').Split(':')[0] })) -join ',') 'Plan review,Code review'
-Check 'issue command: testers reported on the PR, visual verdict to the gate' (@('gh pr comment', '-TriageLog', '-Digest', '-Verdict') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
+Check 'issue command: testers reported on the PR, the gate reviews the evidence and merges' (@('gh pr comment', '-TriageLog', 'reviews it itself', '-Merge') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
 $lim = @([regex]::Matches($cmd, '(Plan review|Code review|QA): at most (\d+) rounds') | ForEach-Object { [int]$_.Groups[2].Value })
 Check 'issue command: QA at most 5 rounds; reviews climb the ladder to a final verdict' ($lim.Count -eq 1 -and $lim[0] -le 5 -and $cmd.Contains('Round 13 is the final verdict')) $true
 Check 'issue command: escalates, and no merge on a major finding at the top' ($cmd -match 'Escalat' -and $cmd -match 'no merge') $true

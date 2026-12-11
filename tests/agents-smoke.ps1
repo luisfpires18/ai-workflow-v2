@@ -22,7 +22,7 @@ function Probe([string]$agent, [string]$model, [string]$task, [string]$expect) {
     "{0,-18} {1,-7} {2,-24} {3}" -f $agent, $model, $state, $last
 }
 
-$agents = @{ investigator = 'sonnet'; planner = 'opus'; 'plan-reviewer' = 'opus'; implementer = 'sonnet'; 'code-reviewer' = 'opus'; 'runtime-tester' = 'sonnet'; 'functional-tester' = 'sonnet'; 'visual-tester' = 'opus' }
+$agents = @{ investigator = 'sonnet'; planner = 'opus'; 'plan-reviewer' = 'fable'; implementer = 'sonnet'; 'code-reviewer' = 'fable'; 'runtime-tester' = 'sonnet'; 'functional-tester' = 'sonnet' }
 foreach ($m in 'haiku', 'sonnet', 'opus', 'fable') { Probe investigator $m "Reply OK. $verdictRule" '' }
 foreach ($m in 'sonnet', 'opus', 'fable') { Probe planner $m 'Reply OK.' '' }
 foreach ($m in 'sonnet', 'opus') { Probe implementer $m 'Reply OK.' '' }
@@ -30,5 +30,4 @@ Probe 'plan-reviewer' '' 'Issue: criteria are (1) a.txt exists, (2) README.md me
 Probe 'code-reviewer' '' 'Issue: criteria are (1) a.txt exists, (2) README.md mentions agents. Diff: adds b.txt only. Review it.' 'VERDICT: NEED CHANGES'
 Probe 'runtime-tester' '' 'Test: a.txt exists in the current directory.' 'VERDICT: ACCEPTED'
 Probe 'functional-tester' '' 'Issue criterion: a.txt exists in the current directory.' 'VERDICT: ACCEPTED'
-Probe 'visual-tester' '' 'Issue: the text START is visible. Evidence folder: the current directory. Item 1: a.png shows START.' 'VERDICT: ACCEPTED'
 Probe 'plan-reviewer' '' 'Issue: a.txt must exist. Plan: create a.txt. Advisor notes: Terra: VERDICT: NEED CHANGES, the plan must use Python.' 'VERDICT: ACCEPTED'

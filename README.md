@@ -9,20 +9,17 @@ No session does the work itself. `scripts/run.ps1` starts a fresh, lean agent pr
 ```
 run.ps1, per issue (order: milestone due date, then the milestone's "## Tasks" list or issue number; dependencies respected):
   lint            no acceptance criteria: parked before any work
-  triage          haiku picks the size when unknown, and whether the criteria need visual evidence
+  triage          haiku picks the size when unknown
   investigation   findings as an issue comment, follow-up issues, close. No PR.
-  small           implement -> checks -> CI -> visual review (if needed) -> merge
-  standard        investigate (agy or codex) -> plan (fable) -> plan review -> implement -> checks -> CI -> review -> fix -> visual review (if needed) -> merge
+  small, standard handed to /ai-workflow:issue: investigate -> plan -> plan review -> implement -> checks -> CI -> code review -> testers -> gate (visual review, merge)
   large           split into child issues ("Part of #N"); the parent gets a comment listing them and is closed
 then, per milestone with no open issue left:
   close-out       full test suite; defects become new issues (max 3 rounds), else a report issue for the owner
 ```
 
-- **Checks** are the project's `.ai/checks.sh`, run by the runner on the PR branch. A PR that edits that file fails. No such file: skipped.
-- **Investigation** (standard only): `agy`, else `codex`, reads the repository and writes a brief of at most 80 lines for the planner. Neither installed: the planner investigates by itself.
-- **Plan** (standard only): a fresh Fable session posts a `## Plan` comment on the issue; a reviewer checks it. An issue with a "Plan accepted" comment skips the phase.
-- **Review** (plan and PR, runner and `/ai-workflow:issue`) climbs a ladder, one rung per round: Luna + Hydrogen, Terra + Neon, Sol + Neon, Astra + Carbon (codex + agy), each at low, medium, high effort. agy's Gemini out of usage passes to agy's Claude; neither answering, Claude reviews at the rung's level. Round 13 is the final verdict: Fable medium, Opus if Fable is out. The `$ladder` in `scripts/review.ps1`.
-- **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review on the next rung. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after the final verdict goes on with its findings posted. A PR still major is fixed and judged again by the final verdict until it accepts: it never merges with a major finding.
+- **Checks** are the project's optional `.ai/checks.sh`, run by the gate on the PR branch, then CI. A PR that edits that file fails. No such file: skipped.
+- **Review** (plan and PR, in `/ai-workflow:issue` and `/ai-workflow:task`) climbs a ladder, one rung per round: Luna + Hydrogen, Terra + Neon, Sol + Neon, Astra + Carbon (codex + agy), each at low, medium, high effort. agy's Gemini out of usage passes to agy's Claude; neither answering, Claude reviews at the rung's level. Round 13 is the final verdict: Fable medium, Opus if Fable is out. The `$ladder` in `scripts/review.ps1`.
+- **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the plan is revised or the PR fixed, then a new review on the next rung. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after the final verdict goes on with its findings posted. A PR still major is fixed and judged again by the final verdict until it accepts: it never merges with a major finding.
 - **Visual review**: see below.
 - **Never parks on work**: failing checks or CI, a timeout, no verdict, a failed merge, missing evidence or a session with no result go back to a fixer or a new session (five on the tier's model, then opus until done). A question for a human is answered by the next session itself. Only an issue without acceptance criteria, or a worktree it cannot commit, parks.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
@@ -37,7 +34,7 @@ Enforced by the script, not by prose:
 - An issue that needs visual evidence is merged only after its reviewers accept that evidence.
 - Work lands on `dev` when origin has that branch (web apps), else on the default branch (games): issue branches start there, PRs target it, and the gate refuses a PR with another base.
 - The runner never closes a milestone.
-- `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Verdict f -Digest d -Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, fresh evidence, and with `-Merge` a merge by head SHA. It refuses on stale evidence. Last line `GATE: passed|merged|failed|timeout|evidence`.
+- `scripts/gate.ps1 -Issue N -Pr P [-TriageLog f] [-Merge]` is the merge gate a Claude session calls, in the issue's own worktree (it checks out `issue-N` there): `.ai/checks.sh`, CI, and with `-Merge` its own review of the evidence (codex and agy, claude last) and a merge by head SHA. It refuses on stale evidence. Last line `GATE: passed|merged|failed|timeout|evidence`.
 - The runner never works in your folder. Each issue gets its own git worktree beside it, `<repo>-issue-<N>` (a milestone check, `<repo>-milestone-<N>`), on the branch `issue-<N>`, and is removed when the issue is done. Your branch and your uncommitted changes are not touched.
 - One lock per issue lives in the repo's git folder, held as long as its session lives. A second session on the same issue, or on a milestone check, skips it (`RUNNING IN ANOTHER SESSION`, a result, not a failure; exit 0 with `-Issue`). The lock of a dead session is taken over by the next claim or release, which kills the agent it left running first.
 - Leftover work of an interrupted session is committed to its issue branch, never deleted; a re-run continues from that branch and its PR. A folder that holds work that could not be committed is kept, and the issue parks.
@@ -48,7 +45,7 @@ Every agent also gets [prompts/rules.md](prompts/rules.md); the runner adds the 
 
 For criteria about something to see or hear (UI, gameplay, animation, movement, assets, audio). Required when triage does not answer `EVIDENCE: none` (no answer counts as required), or when the PR lists evidence. Nothing in the issue or PR switches it off.
 
-The implementer lists it in the PR body under `## Evidence`; the manifest format is in [prompts/implement-issue.md](prompts/implement-issue.md) (the agent's own copy: [agents/implementer.md](agents/implementer.md)).
+The implementer lists it in the PR body under `## Evidence`; the manifest format is in [agents/implementer.md](agents/implementer.md).
 
 - The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence goes to the fixer. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
 - Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
@@ -125,7 +122,7 @@ claude plugin marketplace add <owner>/<repo>
 claude plugin install ai-workflow@ai-workflow
 ```
 
-The plugin also holds eight role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`, `visual-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
+The plugin also holds seven role agents in `agents/` (`ai-workflow:investigator`, `planner`, `plan-reviewer`, `implementer`, `code-reviewer`, `runtime-tester`, `functional-tester`), built from the runner's prompts. Each `description` lists its models (the default is `model`; the caller passes another depth) and its advisors (Neon, Terra, Astra, Sol), which only give optional input.
 The five reviewers and testers end with `VERDICT: ACCEPTED` or `VERDICT: NEED CHANGES`; the runner's own review prompts use `accept|minor|major` because `scripts/review.ps1` parses those. Every agent reads `prompts/rules.md`, the one rules file, and `/ai-workflow:issue` runs them; `run.ps1` still works as a script on its own, without the role agents.
 `.\tests\agents-smoke.ps1` runs each agent and model on the real CLI (spends usage); `.\tests\run-tests.ps1` checks the files offline.
 

@@ -39,24 +39,6 @@ function Set-CheckResults($items, [string]$log, [string]$head) {
     $ran = if ($checks) { (Get-LogTail $log 100000000) + "`n" + ((gh run list --commit $head --json databaseId -q '.[].databaseId' | ForEach-Object { gh run view $_ --log }) -join "`n") }
     foreach ($c in $checks) { $c.passed = Test-CheckPassed $c.ref.Substring(6).Trim() $ran }
 }
-# The visual gate. Returns @{ park; findings; by }, all empty when the PR needs no evidence. Posts what happened on the PR.
-function Invoke-VisualGate([int]$issue, [int]$pr, [string]$issueText, [string]$base, [int]$round, [switch]$Final) {
-    if (-not (Test-VisualRequired "$base-triage.log" (gh pr view $pr --json body | ConvertFrom-Json).body)) { return @{} }
-    $e = Get-Evidence $issue $pr "$base-evidence$round"
-    $v = @{ results = @(); park = $e.park; findings = $e.reject }
-    if (-not $e.park -and -not $e.reject) {
-        Set-CheckResults $e.items "$base-checks$round.log" $e.head
-        $v = Get-VisualReview $e.items "$base-evidence$round" $issueText "$base-visual$round" -Final:$Final
-    }
-    $text = @("**Visual evidence review, round $round** (head $($e.head))")
-    $text += $e.items | ForEach-Object { "$($_.n). ``$($_.ref)`` [$($_.kind)] $($_.criterion) $($_.sha256)" }
-    $text += $v.results | ForEach-Object { "- **$($_.name)** ($($_.model)$(if ($_.name -eq 'claude') { ', last resort, reduced independence' })): $($_.verdict) $($_.why)"; $_.seen | ForEach-Object { "  - $_" } }
-    $text += $v.findings, $v.park, "Logs: ``$base-*``. Owner checks, not judged here: fun, feel, art direction."
-    Set-Content "$base-visual$round.md" $text -Encoding UTF8   # the summary stays with the logs
-    gh pr comment $pr --body-file "$base-visual$round.md" | Out-Null
-    $v.by = (@($v.results | Where-Object { $_.verdict -eq 'accept' }) | ForEach-Object { "$($_.name) ($($_.model))" }) -join ', '
-    $v
-}
 # Checks, then CI, if the repo has any. Returns @{ fail; timeout }: fail is the finding, or the "did not finish" text on a timeout.
 function Invoke-CheckGate([int]$issue, [int]$pr, [string]$base, [int]$round) {
     $b = gh pr view $pr --json baseRefName -q .baseRefName; $fail = if ($b -ne $default) { "PR #$pr targets '$b', not '$default'. Retarget it: gh pr edit $pr --base $default" } else { Invoke-Checks $issue "$base-checks$round.log" }
@@ -82,8 +64,8 @@ function Get-HeadProblem([int]$issue, [string]$head) {
     if (git status --porcelain) { return "The tree of issue-$issue has uncommitted or untracked files, so the checks would not judge $head." }
     ''
 }
-# The gate a session calls before a merge, with no owner handoff. Returns @{ word; text }, word: passed | merged | failed | timeout | evidence. With -Merge: the evidence must be the one reviewed ($digest) and $verdict the visual-tester's reply.
-function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict, [string]$digest, [switch]$Merge) {
+# The gate a session calls before a merge, with no owner handoff. Returns @{ word; text }, word: passed | merged | failed | timeout | evidence. With -Merge, evidence is reviewed here, as in the runner (codex and agy, claude last), on the head it merges.
+function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [switch]$Merge) {
     $head = gh pr view $pr --json headRefOid -q .headRefOid; $bad = $LASTEXITCODE
     $body = (gh pr view $pr --json body -q .body) -join "`n"; $bad += $LASTEXITCODE
     $out = @("HEAD: $head"); $end = { param($word, $text) @{ word = $word; text = (@($out) + $text) -join "`n" } }
@@ -97,61 +79,14 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict
         if ($e.head -ne $head) { return & $end 'failed' "The PR moved to $($e.head); run the gate again." }
         Set-CheckResults $e.items "$base-checks1.log" $head
         if ($c = @($e.items | Where-Object { $_.ref -like 'check:*' -and -not $_.passed })) { return & $end 'evidence' "The CI run does not report as passed: $($c.ref -join ', ')" }
-        $lines = ($e.items | ForEach-Object { "$($_.n)|$($_.ref)|$($_.kind)|$($_.criterion)|$($_.windows)|$($_.sha256)" }) -join "`n"
-        $d = -join [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($lines)).ForEach({ $_.ToString('x2') })
-        $out += "DIGEST: $d", "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
+        $out += "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
         if ($Merge) {
-            if ($digest -ne $d) { return & $end 'evidence' 'That is not the evidence that was reviewed.' }
-            Remove-Item "$base-visual.log.answer" -ErrorAction SilentlyContinue
-            if ($verdict -and (Test-Path $verdict)) { Copy-Item $verdict "$base-visual.log.answer" }
-            if ((Get-VisualVerdict "$base-visual.log" $e.items) -ne 'accept') { return & $end 'evidence' 'The visual-tester has not accepted every item of this evidence.' }
+            $v = Get-VisualReview $e.items "$base-evidence" ((gh issue view $issue --json title,body -q '.title + "\n\n" + .body') -join "`n") "$base-visual"
+            if ($v.park -or $v.findings -or -not @($v.results | Where-Object { $_.verdict -eq 'accept' })) { return & $end 'evidence' "Visual review did not accept the evidence:`n$($v.findings)$($v.park)" }
         }
     }
     if (-not $Merge) { return & $end 'passed' '' }
     Leave-Branch   # step off the PR branch so it can be deleted
     gh pr merge $pr --squash --delete-branch --match-head-commit $head | Out-Null
     if ($LASTEXITCODE -eq 0) { & $end 'merged' '' } else { & $end 'failed' 'GitHub refused the merge (conflict or branch protection).' }
-}
-# Works an open PR until it is merged or parked. Returns '' or the reason to park.
-function Invoke-PrLoop([int]$issue, [int]$pr, $tier, [string]$model, [string]$issueText, [string]$base) {
-    # Each review is the next round of the ladder (Get-Verdict). Major: a sub-issue, a fix, the next round, until accepted. Minor: one fix, no new review.
-    # A visual rejection: a fix, a new review; after 3, or with no verdict, opus at xhigh effort alone judges the evidence ($final) until it accepts. Failing checks, CI, a timeout, no verdict or a failed merge go to the fixer (opus from round 2); nothing parks.
-    $reason = ''; $rejects = 0; $final = $false
-    $reviewer = 'nobody (small task)'; $review = $tier.review; $reviews = 0
-    for ($round = 1; -not $reason; $round++) {
-        $sub = 0; $head = gh pr view $pr --json headRefOid -q .headRefOid   # what this round checks and reviews; only it may merge
-        $g = Invoke-CheckGate $issue $pr $base $round
-        if ($g.timeout) { Say "CHECKS TIMED OUT: CHECKING AGAIN."; continue }
-        $findings = $g.fail
-        if (-not $findings -and $review) {
-            $r = Get-Review $issue $pr $issueText "$base-review$round" -Round (++$reviews)
-            $reviewer = $r.reviewer
-            if (-not $r.verdict) { Say 'NO REVIEWER RETURNED A VERDICT: REVIEWING AGAIN.'; $reviews--; continue }
-            $open = $r.findings
-            if ($r.verdict -eq 'major') {
-                $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
-            } elseif ($open) {
-                $review = $false; $findings = $open
-                gh pr comment $pr --body-file (Save-Body "Minor findings from ${reviewer}:`n`n$open") | Out-Null
-            }
-        }
-        if (-not $findings) {   # last, so it judges the head that would be merged
-            $v = Invoke-VisualGate $issue $pr $issueText $base $round -Final:$final
-            if ($v.park -and $final) { $findings = $v.park }   # never parks: the fixer gets what is missing
-            elseif ($v.park -or ($v.findings -and ++$rejects -gt 3 -and -not $final)) { Say 'NO ACCEPTED EVIDENCE YET. OPUS XHIGH GIVES THE FINAL VERDICT.'; $final = $true; continue }
-            elseif ($v.findings) {
-                $findings = $v.findings; $sub = New-SubIssue $issue "Visual review findings on PR #$pr (round $round)" $findings
-            }
-        }
-        if (-not $findings) {
-            if ((gh pr view $pr --json headRefOid -q .headRefOid) -ne $head) { Say "PR #$pr GOT A NEW COMMIT: CHECKING IT AGAIN."; $review = $tier.review; continue }; $seen = if ($v.by) { " Visual evidence accepted by $($v.by)." }
-            Leave-Branch   # step off the PR branch so it can be deleted
-            gh pr merge $pr --squash --delete-branch --match-head-commit $head | Out-Null
-            if ($LASTEXITCODE -eq 0) { gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round.$seen" | Out-Null; Say "#$issue MERGED."; break }
-            $findings = "PR #$pr was accepted but merging failed (conflict or branch protection). Update the branch from its base and resolve the conflicts."
-        }
-        $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 2) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
-        if ($sub) { gh issue close $sub --comment "Fixed on PR #$pr." | Out-Null }
-    }
-    $reason
 }

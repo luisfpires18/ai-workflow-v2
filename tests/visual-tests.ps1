@@ -2,7 +2,7 @@
 . (Join-Path $scripts 'lib.ps1'); . (Join-Path $scripts 'review.ps1'); . (Join-Path $scripts 'gates.ps1'); . (Join-Path $scripts 'evidence.ps1')
 $base = Join-Path $env:TEMP "wf-loop-$PID"; $default = 'master'
 
-# --- the PR loop ---
+# --- mocks for the merge gate ---
 function gh {
     $global:calls += "$args"; $global:LASTEXITCODE = 0
     if ($global:ghFail -and "$args" -match $global:ghFail) { $global:LASTEXITCODE = 1; return }
@@ -36,39 +36,11 @@ function Loop([string[]]$verdicts = 'accept', [string]$failing = '', [string[]]$
     $global:visual = $visual; $global:collected = 0; $global:reviews = 0; $global:codes = @(); $global:dirty = @(); $global:ci = ''; $global:sha = ''; $global:ghFail = ''; $global:mergeCode = 0; $global:prBase = $prBase
     if ($visual) { Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
     else { Set-Content "$base-triage.log" 'EVIDENCE: none' }
-    Invoke-PrLoop 1 5 @{ review = $true } 'sonnet' 'text' $base
 }
 function Merges { @($global:calls -match '^pr merge').Count }
 
-Check 'loop: accept returns no reason' (Loop) ''
-Check 'loop: accept merges once' (Merges) 1
-Check 'loop: major then accept merges' "$(Loop 'major', 'accept')|$(Merges)" '|1'
-Check 'loop: major opens a sub-issue and calls the fixer' "$(@($global:calls -eq 'sub-issue').Count)|$global:fixes" '1|1'
-Check 'loop: every review is the next round of the ladder' "$(Loop 'major', 'major', 'major')|$global:ladder|$global:fixes|$(Merges)" '|4|3|1'
-Check 'loop: major never parks, fixes go on past round 6 until accepted' "$(Loop 'major', 'major', 'major', 'major', 'major', 'major', 'major')|$global:ladder|$global:fixes|$(Merges)" '|8|7|1'
-
-Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
-Check 'loop: failing checks never park, fixes go on until they pass' "$(Loop -failing 'boom')|$global:fixes|$(Merges)" '|3|1'
-Check 'loop: a PR with another base goes to the fixer until it is retargeted' "$(Loop -prBase 'dev')|$global:fixes|$(Merges)" '|3|1'
-$global:heads = 'a', 'b', 'b', 'b'
-Check 'loop: a push after the review is checked again, then merged by its sha' "$(Loop 'accept', 'accept', 'never')|$global:fixes|$(@($global:calls -match '^pr merge .*--match-head-commit b$').Count)|$($global:verdicts)" '|0|1|never'
-
-# --- the visual gate in the loop ---
-$null = Loop
-Check 'gate: nothing visual means no collecting and no reviewer' "$global:collected|$global:reviews|$(Merges)" '0|0|1'
-Check 'gate: accept merges once and says who' "$(Loop -visual 'a')|$(Merges)|$(@($global:calls -match 'issue close 1 .*accepted by codex \(gpt-x\)').Count)" '|1|1'
-Check 'gate: a test named in the CI run log counts as passed' $global:passed $true
-$summary = Get-Content -Raw "$base-visual1.md"
-Check 'gate: summary on the PR and in the logs' "$(@($global:calls -match '^pr comment 5 --body-file').Count)|$($summary -match 'shot.png.*f00')|$($summary -match 'codex\*\* \(gpt-x\)')|$($summary -match 'out of usage')|$($summary -match 'Owner checks')" '1|True|True|True|True'
-Check 'gate: reject, fix, new collection and review, merge' "$(Loop -visual 'r', 'a')|$global:fixes|$global:collected|$global:reviews|$(Merges)" '|1|2|2|1'
-Check 'gate: a rejection opens and closes a sub-issue' "$(@($global:calls -eq 'sub-issue').Count)|$(@($global:calls -match '^issue close 7').Count)" '1|1'
-Check 'gate: a fourth rejection goes to the final reviewer, fixes go on until it accepts' "$(Loop -visual 'r', 'r', 'r', 'r', 'r', 'a')|$global:final|$global:fixes|$(Merges)" '|True|4|1'
-Check 'gate: unverified goes to the final reviewer without a fix' "$(Loop -visual 'p', 'a')|$global:final|$global:fixes|$(Merges)" '|True|0|1'
-Check 'gate: evidence still missing for the final reviewer goes to the fixer' "$(Loop -visual 'm', 'm')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
-Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
-Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
 # --- the merge gate: a command, not a loop; every refusal asserts that nothing merged ---
-function Gate([string[]]$visual = @(), [string]$verdict = '', [string]$digest = '', [switch]$Merge) { $global:calls = @(); $global:visual = $visual; Invoke-MergeGate 1 5 $base $verdict $digest -Merge:$Merge }
+function Gate([string[]]$visual = @(), [switch]$Merge) { $global:calls = @(); $global:visual = $visual; Invoke-MergeGate 1 5 $base -Merge:$Merge }
 function Word($g) { "$($g.word)|$(Merges)" }
 function Fresh { $null = Loop; Set-Content "$base-triage.log" 'EVIDENCE: none' }
 Fresh
@@ -105,22 +77,10 @@ Fresh2; $global:ghFail = '^run view'
 Check 'merge gate: a check: test that CI does not report as passed refuses' (Word (Gate 'a' -Merge)) 'evidence|0'
 Fresh2; $global:heads = 'zzz'
 Check 'merge gate: evidence of another head than the PR head refuses' (Word (Gate 'a' -Merge)) 'failed|0'
-Fresh2; $g = Gate 'a'; $d = [regex]::Match($g.text, 'DIGEST: (\w{64})').Groups[1].Value
-Check 'merge gate: review run prints digest, evidence folder and items' "$($g.word)|$($d.Length)|$($g.text -match 'EVIDENCE: ')|$($g.text -match '1\. shot\.png.*1\.png')" 'passed|64|True|True'
-$ok = "SEEN 1: 1.png ok`nSEEN 2: the test asserts it`nPROVES 2: yes`nVERDICT: ACCEPTED"; $vf = "$base-verdict.txt"
-function Verdict([string]$text) { Set-Content $vf $text }
-Verdict $ok
-Check 'merge gate: the reviewed evidence and an accepted verdict merge' (Word (Gate 'a' $vf $d -Merge)) 'merged|1'
-Verdict ($ok -replace 'ACCEPTED', 'accept')
-Check 'merge gate: the legacy verdict word merges too' (Word (Gate 'a' $vf $d -Merge)) 'merged|1'
-Check 'merge gate: a wrong digest refuses' (Word (Gate 'a' $vf 'x' -Merge)) 'evidence|0'
-$global:sha = 'bad'
-Check 'merge gate: evidence that changed since the review refuses' (Word (Gate 'a' $vf $d -Merge)) 'evidence|0'
-$global:sha = ''; Remove-Item $vf
-Check 'merge gate: no verdict file refuses, whatever an earlier run left' (Word (Gate 'a' '' $d -Merge)) 'evidence|0'
-foreach ($c in @('NEED CHANGES', ($ok -replace 'ACCEPTED', 'NEED CHANGES')), @('no SEEN', "SEEN 2: the test`nPROVES 2: yes`nVERDICT: ACCEPTED"), @('no PROVES', "SEEN 1: 1.png ok`nSEEN 2: the test`nVERDICT: ACCEPTED")) {
-    Verdict $c[1]; Check "merge gate: verdict '$($c[0])' refuses" (Word (Gate 'a' $vf $d -Merge)) 'evidence|0'
-}
+Fresh2; $g = Gate 'a'
+Check 'merge gate: without -Merge it prints the evidence folder and items and reviews nothing' "$($g.word)|$($g.text -match 'EVIDENCE: ')|$($g.text -match '1\. shot\.png.*1\.png')|$global:reviews" 'passed|True|True|0'
+Fresh2; Check 'merge gate: -Merge reviews the evidence itself and merges on accept' "$(Word (Gate 'a' -Merge))|$global:reviews" 'merged|1|1'
+foreach ($c in @('a rejection', 'r'), @('an unverified item', 'p')) { Fresh2; Check "merge gate: $($c[0]) refuses with the findings" (Word (Gate $c[1] -Merge)) 'evidence|0' }
 Remove-Item "$base-*"
 
 # --- evidence.ps1 ---
@@ -299,7 +259,7 @@ function Invoke-Agent($CommandLine, $Prompt, $Log) {
     $global:exit
 }
 function Invoke-Claude($prompt, $log) { Set-Content $log $good; -1 }
-function Ask { $script:round++; Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' }
+function Ask { $script:round++; foreach ($t in @(@('codex', 'gpt-6-luna low'), @('agy', 'gemini-4-hydrogen-low'))) { $l = "$tmp\v$script:round-$($t[0]).log"; $null = Invoke-Reader $t[0] 'p' $l 'X' -Model $t[1]; $v = Get-Result "$l.answer" 'VERDICT'; if ($v) { return @{ verdict = $v; reviewer = "$($t[0]) $($t[1])"; log = $l } } }; @{ verdict = '' } }
 function Look { $script:round++; Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\v$script:round" @('codex', 'agy', 'claude') }
 $global:exit = 1; $global:answer = ''; $global:agy = ''; $global:status = 'SUCCESS'
 Set-Content "$tmp\crash.log" "user`n$good`nERROR: stream disconnected"
@@ -328,23 +288,6 @@ Check 'agy: a finished rejection naming a limit is not asked again' "$((Ask).ver
 $global:agy = 'quota reached'; $global:status = 'ERROR'; $global:runs = 0; $null = Ask
 Check 'agy: on the ladder, Gemini out of quota passes to agy''s Claude' $global:runs 2
 $global:status = 'SUCCESS'
-$global:agy = "BRIEF-START`nfacts`nBRIEF-END"
-Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'
-
-# --- the review ladder ---
-$global:exit = 0; $global:status = 'SUCCESS'; $global:answer = $good; $global:agy = "it breaks`nVERDICT: major"; $global:cmds = @()
-function Invoke-Agent($CommandLine, $Prompt, $Log) { $global:cmds += $CommandLine; Set-Content $Log 'x'; if ($CommandLine -match '^codex exec.* -o "([^"]+)"') { Set-Content $Matches[1] $global:answer }
-    if ($CommandLine -match '^agy ') { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }; $global:exit }
-function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$model $Effort|"; Set-Content $log $global:says['claude']; 0 }
-$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 6
-Check 'ladder: both review with the round''s models' "$($global:cmds[0] -match '-m gpt-6.1-terra -c model_reasoning_effort=high ')|$($global:cmds[1] -match '--model gemini-4-neon-high ')|$global:effort" 'True|True|'
-Check 'ladder: the stricter verdict wins, with the findings of who did not accept' "$($r.verdict)|$($r.reviewer)|$($r.findings -match '^agy gemini-4-neon-high:\s+it breaks')|$($r.findings -match 'codex')" 'major|codex gpt-6.1-terra high and agy gemini-4-neon-high|True|False'
-$global:exit = 1; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 2
-Check 'ladder: neither answers, so claude reviews with the round''s model' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude haiku medium|haiku medium|'
-$global:exit = 0; $global:effort = ''; $global:cmds = @(); $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 13
-Check 'ladder: round 13 is the final verdict, claude alone' "$($r.reviewer)|$global:effort|$($global:cmds.Count)" 'claude fable medium|fable medium||0'
-$global:effort = ''; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 20
-Check 'ladder: past round 13 the final verdict repeats' "$($r.reviewer)|$global:effort" 'claude fable medium|fable medium|'
 
 # --- the final judge of the evidence: opus at xhigh effort, alone ---
 function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$Effort|"; Set-Content $log $global:says['claude']; 0 }
@@ -392,9 +335,6 @@ Remove-Item "$rl*"; $c = Invoke-Reader codex 'p' $rl 'X'
 Check 'codex: a timeout returns -1 and leaves no answer' "$c|$(Test-Path "$rl.answer")" '-1|False'
 Remove-Item "$rl*"; $c = Invoke-Reader agy 'p' $rl 'X'
 Check 'agy: a timeout returns -1 and leaves no answer' "$c|$(Test-Path "$rl.answer")" '-1|False'
-Check 'a timeout leaves one verdict hashtable and a string brief' "$(@(Get-Verdict 'p' "$tmp\gv" 'X', 'Y').Count)|$((Get-Brief 1 't' "$tmp\gb").GetType().Name)" '1|String'
-Behave @((Rule '^agy ' 'boom' $null 1), (Rule '^codex ' 'x' "BRIEF-START`nfacts`nBRIEF-END"))
-Check 'brief: agy fails with no limit, codex answers' (Get-Brief 1 't' "$tmp\gc") 'facts'
 Set-Content "$Repo\.runner-prompt.md" mine; $global:seen = ''
 Behave @((Rule '^agy ' '' 'A')); $null = Invoke-Reader agy 'the prompt' $rl 'X'
 $ok = "$global:seen|$((Get-Content "$Repo\.runner-prompt.md") -join '')|$(@(Get-ChildItem $Repo -Filter '.runner-prompt-*.md' -Force).Count)"
@@ -449,10 +389,8 @@ $r = Chain 'claude fable medium'
 Check 'chain: fable at quota then opus failing is no answer, a stale answer is ignored' "[$($r.who)]|$($global:cmds.Count)" '[]|2'
 $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
 function Accepted([scriptblock]$call) { Remove-Item "$spool\*" -ErrorAction SilentlyContinue; $null = & $call; @(Get-ChildItem $spool -Filter *.accept.json | ForEach-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).ok }) -join ',' }
-$got = foreach ($a in 'no verdict here', 'VERDICT: accept') { Behave @((Rule '^codex' '' $a)); Accepted { Chain 'codex' 'VERDICT' }; Behave @((Rule '^codex' '' $a), (Rule '^agy ' '' $a), (Rule '^claude ')); Accepted { Get-Verdict 'p' "$tmp\acc$([guid]::NewGuid())" 'X', 'Y' -Round 1 } }
-Check 'metrics: chain and review say whether the answer counted' ($got -join ' ') 'False False,False,False True True,True'
-$got = foreach ($a in 'nothing', "BRIEF-START`nfacts`nBRIEF-END") { Behave @((Rule '^agy ' '' $a), (Rule '^codex' '' $a)); Accepted { Get-Brief 1 't' "$tmp\acc$([guid]::NewGuid())" } }
-Check 'metrics: so does the investigation' ($got -join ' ') 'False,False True'
+$got = foreach ($a in 'no verdict here', 'VERDICT: accept') { Behave @((Rule '^codex' '' $a)); Accepted { Chain 'codex' 'VERDICT' } }
+Check 'metrics: the chain says whether the answer counted' ($got -join ' ') 'False True'
 $got = foreach ($a in @(@('', $good, 0), @('', 'VERDICT: reject', 0), @('boom', $null, 1), @($q, $null, 0), @('', "SEEN 1: 1.png ok`nVERDICT: accept", 0))) { Behave @((Rule '^codex' $a[0] $a[1] $a[2])); Accepted { Get-VisualReview @($still, $clip) "$tmp\ev" 't' "$tmp\acc$([guid]::NewGuid())" -installed @('codex') } }
 Check 'metrics: so does the visual review: accept and reject count; failed, unavailable and incomplete do not' ($got -join ' ') 'True True False False False'
 Remove-Item function:Rule, function:Behave, function:Invoke-Agent, function:Start-Sleep, function:Accepted; Remove-Item $spool -Recurse -Force; $script:mx = $null
