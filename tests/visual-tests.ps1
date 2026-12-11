@@ -317,7 +317,7 @@ Check 'agy that ends without its own answer: an echoed acceptance does not count
 $global:agy = $good; $global:status = 'ERROR'
 Check 'agy: a result that is not a success is no answer' (Ask).verdict ''
 $global:status = 'SUCCESS'
-Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy gemini-4-hydrogen-medium'
+Check 'codex that ends without an answer: agy''s finished one counts' "$((Ask).reviewer)" 'agy gemini-4-hydrogen-low'
 $global:agy = "caf$([char]0xE9) `"x`"`nVERDICT: major"
 $r = Ask
 Check 'agy: the answer is its decoded response, not its log' "$($r.verdict)|$([IO.File]::ReadAllText("$($r.log).answer") -ceq $global:agy)" 'major|True'
@@ -326,7 +326,7 @@ Check 'a finished answer without a verdict is a failure, not a usage limit' (Loo
 $global:agy = "the rate limit handling drops requests`nVERDICT: major"; $global:runs = 0
 Check 'agy: a finished rejection naming a limit is not asked again' "$((Ask).verdict)|$global:runs" 'major|1'
 $global:agy = 'quota reached'; $global:status = 'ERROR'; $global:runs = 0; $null = Ask
-Check 'agy: on the ladder, Gemini out of quota does not swap to agy''s Claude models' $global:runs 1
+Check 'agy: on the ladder, Gemini out of quota passes to agy''s Claude' $global:runs 2
 $global:status = 'SUCCESS'
 $global:agy = "BRIEF-START`nfacts`nBRIEF-END"
 Check 'the brief is read from agy''s answer' (Get-Brief 1 't' "$tmp\b") 'facts'
@@ -336,15 +336,15 @@ $global:exit = 0; $global:status = 'SUCCESS'; $global:answer = $good; $global:ag
 function Invoke-Agent($CommandLine, $Prompt, $Log) { $global:cmds += $CommandLine; Set-Content $Log 'x'; if ($CommandLine -match '^codex exec.* -o "([^"]+)"') { Set-Content $Matches[1] $global:answer }
     if ($CommandLine -match '^agy ') { [IO.File]::AppendAllText($Log, "$([ordered]@{ conversation_id = 'c'; status = $global:status; response = $global:agy } | ConvertTo-Json -Compress)`n") }; $global:exit }
 function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$model $Effort|"; Set-Content $log $global:says['claude']; 0 }
-$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 4
-Check 'ladder: both review with the round''s models' "$($global:cmds[0] -match '-m gpt-6.1-terra -c model_reasoning_effort=high ')|$($global:cmds[1] -match '--model gemini-4-neon-low ')|$global:effort" 'True|True|'
-Check 'ladder: the stricter verdict wins, with the findings of who did not accept' "$($r.verdict)|$($r.reviewer)|$($r.findings -match '^agy gemini-4-neon-low:\s+it breaks')|$($r.findings -match 'codex')" 'major|codex gpt-6.1-terra high and agy gemini-4-neon-low|True|False'
+$global:effort = ''; $global:says = @{ claude = 'VERDICT: accept' }; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 6
+Check 'ladder: both review with the round''s models' "$($global:cmds[0] -match '-m gpt-6.1-terra -c model_reasoning_effort=high ')|$($global:cmds[1] -match '--model gemini-4-neon-high ')|$global:effort" 'True|True|'
+Check 'ladder: the stricter verdict wins, with the findings of who did not accept' "$($r.verdict)|$($r.reviewer)|$($r.findings -match '^agy gemini-4-neon-high:\s+it breaks')|$($r.findings -match 'codex')" 'major|codex gpt-6.1-terra high and agy gemini-4-neon-high|True|False'
 $global:exit = 1; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 2
-Check 'ladder: neither answers, so claude reviews with the round''s model' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude sonnet medium|sonnet medium|'
-$global:exit = 0; $global:effort = ''; $global:cmds = @(); $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 7
-Check 'ladder: after round 6 only agy''s Claude reviews' "$($r.reviewer)|$global:effort|$($global:cmds.Count)|$($global:cmds[0] -match '--model claude-opus-5-5-high ')" 'agy claude-opus-5-5-high||1|True'
-$global:exit = 1; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 9
-Check 'ladder: agy''s Claude out too, so claude reviews, fable first' "$($r.reviewer)|$global:effort" 'claude fable medium|fable medium|'
+Check 'ladder: neither answers, so claude reviews with the round''s model' "$($r.verdict)|$($r.reviewer)|$global:effort" 'accept|claude haiku medium|haiku medium|'
+$global:exit = 0; $global:effort = ''; $global:cmds = @(); $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 13
+Check 'ladder: round 13 is the final verdict, claude alone' "$($r.reviewer)|$global:effort|$($global:cmds.Count)" 'claude fable medium|fable medium||0'
+$global:effort = ''; $script:round++; $r = Get-Verdict 'p' "$tmp\v$script:round" 'X', 'Y' -Round 20
+Check 'ladder: past round 13 the final verdict repeats' "$($r.reviewer)|$global:effort" 'claude fable medium|fable medium|'
 
 # --- the final judge of the evidence: opus at xhigh effort, alone ---
 function Invoke-Claude($prompt, $log, $model, $Step, $ViewDir, $Effort) { $global:effort += "$Effort|"; Set-Content $log $global:says['claude']; 0 }
@@ -411,7 +411,7 @@ $r = Chain 'codex gpt-6.2-sol low', 'chatgpt chat gpt-6-luna medium', 'claude op
 Check 'chain: every codex route at quota, claude answers, in order' "$($r.who)|$($global:cmds.Count)|$($global:cmds[0] -like 'codex exec -m*')|$($global:cmds[1] -like 'codex exec -p chat*')|$($global:cmds[2] -like 'claude *')" 'claude opus|3|True|True|True'
 Behave @((Rule '^agy ' $q $null 1), (Rule '^codex' '' 'A'))
 $r = Chain 'agy m1', 'agy m2', 'codex'
-Check 'chain: agy rungs at quota go in the given order, then codex' "$($r.who)|$($global:cmds[0] -match '--model m1 ')|$($global:cmds[1] -match '--model m2 ')|$($global:cmds.Count)" 'codex|True|True|3'
+Check 'chain: agy rungs at quota go in the given order, each through agy''s Claude, then codex' "$($r.who)|$($global:cmds[0] -match '--model m1 ')|$($global:cmds[2] -match '--model m2 ')|$($global:cmds.Count)" 'codex|True|True|5'
 Behave @((Rule '^codex' 'x' 'A' -1), (Rule '^claude' 'C'))
 $r = Chain 'codex', 'claude opus'
 Check 'chain: a timeout stops it at once, with a distinct result' "$($r.who)|$($global:cmds.Count)" 'timeout|1'

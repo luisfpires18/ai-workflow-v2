@@ -1,6 +1,6 @@
 # Read-only sessions: reviews and the pre-plan investigation. Dot-sourced by run.ps1 (uses $Repo, $root, $TimeoutMin, Say, Get-Prompt, Invoke-Claude).
 # One read-only run of codex or agy (Antigravity) with $prompt; output goes to $log, a finished answer also to $log.answer. $EvidenceDir: a visual review of the files there; codex gets $Images attached, agy opens them itself.
-# $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id; then agy does not swap to its Claude models.
+# $Model: a ladder rung, 'gpt-6-luna medium' for codex or an agy model id.
 function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model, [string]$CodexProfile) {
     if ($tool -eq 'codex') {
         $m, $e = $Model -split ' '; $with = "$(if ($CodexProfile) { " -p $CodexProfile" })$(if ($m) { " -m $m" })$(if ($e) { " -c model_reasoning_effort=$e" })"
@@ -16,7 +16,7 @@ function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$do
     $fs = [IO.File]::Open($file, 'CreateNew'); $w = New-Object IO.StreamWriter $fs; $w.Write($prompt); $w.Dispose()
     $cmd = "agy --mode plan --model gemini-4-carbon-high --settings `"$root\prompts\agy-review-settings.json`" --output-format json -p `"Read the file $(Split-Path $file -Leaf) and follow its instructions exactly. Do not write a plan; just answer.`""
     if ($EvidenceDir) { $cmd += " --add-dir `"$EvidenceDir`"" }
-    try { foreach ($model in $(if ($Model) { $Model } else { 'gemini-4-carbon-high', 'claude-opus-5-5-high' })) {
+    try { foreach ($model in $(if ($Model) { $Model } else { 'gemini-4-carbon-high' }; 'claude-opus-5-5-high')) {
         $code = Invoke-Agent ($cmd -replace 'gemini-4-carbon-high', $model) '' $log ($TimeoutMin * 60) $Repo $doing
         # agy's log can repeat prompt text, so its answer is only the "response" of the result a finished run prints.
         $result = Select-String -Path $log -Pattern '^\{"conversation_id"' | Select-Object -Last 1 | ForEach-Object { $_.Line | ConvertFrom-Json }
@@ -73,18 +73,16 @@ function Invoke-Chain([string]$prompt, [string]$logBase, [string[]]$Rungs, [stri
     }
     @{ who = '' }
 }
-$ladder = @(   # one rung per review round of a plan or a PR, model and effort; round 6 is the emergency one
-    @{ codex = 'gpt-6-luna medium';    agy = 'gemini-4-hydrogen-medium'; claude = 'haiku high' }
-    @{ codex = 'gpt-6-luna high';      agy = 'gemini-4-hydrogen-high';   claude = 'sonnet medium' }
-    @{ codex = 'gpt-6.1-terra low';    agy = 'gemini-4-hydrogen-high';   claude = 'sonnet high' }
-    @{ codex = 'gpt-6.1-terra high';   agy = 'gemini-4-neon-low';        claude = 'opus medium' }
-    @{ codex = 'gpt-6.2-sol low';      agy = 'gemini-4-neon-medium';     claude = 'opus high' }
-    @{ codex = 'gpt-6.2-astra medium'; agy = 'gemini-4-neon-high';       claude = 'fable medium' }   # fable out: opus xhigh (Invoke-Claude)
-    @{ agy = 'claude-opus-5-5-high'; claude = 'fable medium' })   # after the emergency: agy's Claude, its own quota
-# One review round. codex and agy (Antigravity) each review alone with the rung's model; one that is not installed, fails or gives no verdict is left out. claude reviews only when neither answered. After round 6 agy's Claude reviews alone. The stricter verdict wins.
+$ladder = @(   # one rung per review round of a plan or a PR: codex and agy, and claude when neither answers; one line per tier, low, medium, high; round 13 is the final verdict
+    @{ codex = 'gpt-6-luna low';       agy = 'gemini-4-hydrogen-low';    claude = 'haiku low' }; @{ codex = 'gpt-6-luna medium';    agy = 'gemini-4-hydrogen-medium'; claude = 'haiku medium' }; @{ codex = 'gpt-6-luna high';      agy = 'gemini-4-hydrogen-high';   claude = 'haiku high' }
+    @{ codex = 'gpt-6.1-terra low';    agy = 'gemini-4-neon-low';        claude = 'sonnet low' }; @{ codex = 'gpt-6.1-terra medium'; agy = 'gemini-4-neon-medium';     claude = 'sonnet medium' }; @{ codex = 'gpt-6.1-terra high';   agy = 'gemini-4-neon-high';       claude = 'sonnet high' }
+    @{ codex = 'gpt-6.2-sol low';      agy = 'gemini-4-neon-low';        claude = 'opus low' }; @{ codex = 'gpt-6.2-sol medium';   agy = 'gemini-4-neon-medium';     claude = 'opus medium' }; @{ codex = 'gpt-6.2-sol high';     agy = 'gemini-4-neon-high';       claude = 'opus high' }
+    @{ codex = 'gpt-6.2-astra low';    agy = 'gemini-4-carbon-low';      claude = 'fable low' }; @{ codex = 'gpt-6.2-astra medium'; agy = 'gemini-4-carbon-medium';   claude = 'fable medium' }; @{ codex = 'gpt-6.2-astra high';   agy = 'gemini-4-carbon-high';     claude = 'fable high' }
+    @{ claude = 'fable medium' })   # final verdict; fable out: opus (Invoke-Claude)
+# One review round. codex and agy (Antigravity) each review alone with the rung's model; agy's Gemini out of usage passes to agy's Claude. One that is not installed, fails or gives no verdict is left out. claude reviews only when neither answered. The stricter verdict wins.
 # $Step: 'REVIEWING', 'REVIEW'. Returns @{ verdict = 'accept' | 'minor' | 'major' | ''; reviewer; log; findings (of all who did not accept) }.
 function Get-Verdict([string]$prompt, [string]$logBase, [string[]]$Step, [int]$Round = 1) {
-    $rung = $ladder[[Math]::Min($Round, 7) - 1]; $got = @(); $log = ''
+    $rung = $ladder[[Math]::Min($Round, 13) - 1]; $got = @(); $log = ''
     foreach ($reviewer in 'codex', 'agy', 'claude') {
         if ($reviewer -eq 'claude' -and $got) { break }
         if (-not $rung[$reviewer] -or -not (Get-Command $reviewer -ErrorAction SilentlyContinue)) { continue }
@@ -111,7 +109,7 @@ function Get-Review([int]$issue, [int]$pr, [string]$issueText, [string]$logBase,
     Get-Verdict (Get-Prompt 'review' @{ ISSUE = $issue; PR = $pr; ISSUE_TEXT = $issueText; DIFF = Limit-Diff ((gh pr diff $pr) -join "`n") }) $logBase 'REVIEWING', 'REVIEW' -Round $Round
 }
 # Plan phase for an issue: a read-only investigation writes a brief, a fresh planner posts a
-# "## Plan" comment, the round's reviewers accept it or ask for changes. Major: a sub-issue, the planner revises, the next round reviews (6 rounds, then claude once).
+# "## Plan" comment, the round's reviewers accept it or ask for changes. Major: a sub-issue, the planner revises, the next round reviews (12 rounds, then claude's final verdict).
 # Minor, or still open after that: the findings go to the implementer. Returns '' to go on, else the reason to park.
 # An issue that already carries a "Plan accepted" comment skips the phase (resume, or the owner's own plan).
 function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
@@ -133,7 +131,7 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         }
         if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
         $findings = $r.findings
-        if ($r.verdict -eq 'minor' -or $round -gt 6) {   # the code review is the gate, so the plan never parks on findings
+        if ($r.verdict -eq 'minor' -or $round -ge 13) {   # the code review is the gate, so the plan never parks on findings
             gh issue comment $issue --body-file (Save-Body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings") | Out-Null
             return ''
         }

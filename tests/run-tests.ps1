@@ -274,9 +274,9 @@ Check 'project plugins: updates what it has, adds the marketplace, installs only
 $agents = @(
     @('investigator', 'sonnet', 'Models: Light haiku, Default sonnet, Deep opus, Complex fable. Advisors: Neon (Complex).', $false),
     @('planner', 'opus', 'Models: Light sonnet, Default opus, Deep fable. Advisors: Neon (Light, Default), Astra (Deep).', $false),
-    @('plan-reviewer', 'opus', 'Models: opus. Advisors: Terra, Neon (Default); Sol, Astra (Deep).', $true),
+    @('plan-reviewer', 'fable', 'Models: fable.', $true),
     @('implementer', 'sonnet', 'Models: sonnet; escalation opus takes over a blocked task.', $false),
-    @('code-reviewer', 'opus', 'Models: opus. Advisors: Terra, Neon (Default); Sol, Astra (Deep).', $true),
+    @('code-reviewer', 'fable', 'Models: fable.', $true),
     @('runtime-tester', 'sonnet', 'Models: sonnet.', $true),
     @('functional-tester', 'sonnet', 'Models: sonnet. Advisors: Sol, Neon.', $true),
     @('visual-tester', 'opus', 'Models: opus. Advisors: Sol, Neon.', $true)
@@ -320,7 +320,7 @@ Check 'toolkit: the runner prompt carries the same implementer line'(@(Get-Conte
 
 # --- command: /ai-workflow:issue runs the phases itself with the role agents ---
 $cmd = Get-Content -Raw (Join-Path $root 'commands\issue.md')
-$chains = [regex]::Matches($cmd, 'rungs: Neon `([^`]+)`, Terra `([^`]+)`, Sol `([^`]+)`, Astra `([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
+$chains = [regex]::Matches($cmd, 'rungs: Neon `([^`]+)`, Astra `([^`]+)`'); $review = Get-Content -Raw (Join-Path $scripts 'review.ps1')
 $rungs = @($chains | ForEach-Object { $_.Groups | Select-Object -Skip 1 } | ForEach-Object { $_.Value -split ';' })
 Check 'issue command: advisor rungs are rungs of the review.ps1 ladder' ($chains.Count -eq 1 -and $rungs.Count -ge 4 -and -not @($rungs | Where-Object { $t, $m = $_ -split ' ', 2; $review -notmatch "$t = '$([regex]::Escape($m))'" })) $true
 $phases = 'Claim', 'Depth', 'Investigate', 'Plan', 'Plan review', 'Develop', 'Integration and build', 'Code review', 'QA', 'Final acceptance', 'Delivery'
@@ -333,7 +333,7 @@ Check 'issue command: invalid-plan goes to step 4, then step 5 even on Light' (T
 $ext = & $kind 'external'
 Check 'issue command: external comments, releases, checks the release, stops, never merges' ((Test-Order $ext 'gh issue comment N', 'No label, no merge, no question', 'cd', 'claim.ps1 -Issue N -Release', '#N RELEASED', 'stop') -and $ext -match 'BLOCKED: external: <what> \S+ unblocks when <condition>' -and $ext -notmatch 'gate\.ps1|-Merge|needs-human') $true
 Check 'issue command: step 5 keeps plan review for a revised plan on Light' ([regex]::Match($cmd, '(?m)^5\. Plan review.*$').Value.Contains('except for a plan revised after `invalid-plan`')) $true
-Check 'issue command: review verdicts are posted on GitHub' ((Test-Order $cmd 'Post each reply with `gh issue comment N --body-file`', 'Plan review: at most 3') -and (Test-Order $cmd 'Post each reply with `gh pr comment P --body-file`', 'Code review: at most 3')) $true
+Check 'issue command: review verdicts are posted on GitHub' ((Test-Order $cmd 'Post each reply with `gh issue comment N --body-file`', 'Major: the planner revises') -and (Test-Order $cmd 'Post each reply with `gh pr comment P --body-file`', 'Major: the implementer fixes')) $true
 Check 'issue command: an open external blocker is checked before the claim' (Test-Order ([regex]::Match($cmd, '(?m)^1\. Claim.*$').Value) 'latest issue comment starts with `BLOCKED: external:`', 'If it holds', 'Unblocked:', 'does not hold', 'stop with no claim and no new work', 'claim.ps1 -Issue N') $true
 Check 'issue command: claims the issue and releases it' ($cmd -match 'claim\.ps1 -Issue' -and $cmd -match 'claim\.ps1 -Issue \S+ -Release') $true
 Check 'issue command: no nested session, no runner' ($cmd -match 'claude -p' -or $cmd -match 'run\.ps1 -') $false
@@ -343,7 +343,7 @@ Check 'issue command: depths and the posted reason' (@('Light', 'Default', 'Deep
 Check 'issue command: Light skips exactly plan review and code review' ((@($cmd -split '\r?\n' | Where-Object { $_ -cmatch 'Skipped on Light' } | ForEach-Object { ($_ -replace '^\d+\. ').Split(':')[0] })) -join ',') 'Plan review,Code review'
 Check 'issue command: testers reported on the PR, visual verdict to the gate' (@('gh pr comment', '-TriageLog', '-Digest', '-Verdict') | Where-Object { $cmd -cnotmatch [regex]::Escape($_) }).Count 0
 $lim = @([regex]::Matches($cmd, '(Plan review|Code review|QA): at most (\d+) rounds') | ForEach-Object { [int]$_.Groups[2].Value })
-Check 'issue command: three loops, each at most 5 rounds' ($lim.Count -eq 3 -and @($lim | Where-Object { $_ -gt 5 }).Count -eq 0) $true
+Check 'issue command: QA at most 5 rounds; reviews climb the ladder to a final verdict' ($lim.Count -eq 1 -and $lim[0] -le 5 -and $cmd.Contains('Round 13 is the final verdict')) $true
 Check 'issue command: escalates, and no merge on a major finding at the top' ($cmd -match 'Escalat' -and $cmd -match 'no merge') $true
 Check 'issue command: the gate is the only merge, then closes the issue' ($cmd -match 'gate\.ps1[^\n]*-Merge' -and $cmd -notmatch 'gh pr merge|--squash' -and $cmd -match 'gh issue close') $true
 Check 'issue command: run.ps1 still takes -Issue and /run launches it' ((Get-Content -Raw (Join-Path $root 'scripts\run.ps1')) -match '\$Issue' -and (@('claude -p ''/ai-workflow:issue N''', 'run.ps1', '-Issue N', '-MaxIssues 0') | Where-Object { -not (Get-Content -Raw (Join-Path $root 'commands\run.md')).Contains($_) }).Count -eq 0) $true
