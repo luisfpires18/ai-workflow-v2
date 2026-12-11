@@ -7,6 +7,8 @@ You are the orchestrator for one task that has no GitHub issue. Never start a ne
 
 Arguments given: `$ARGUMENTS`: the task. Without it, ask what to do and stop. `T` is that text, `W` the worktree, `B` the branch. Each role call is `Agent` with `subagent_type: ai-workflow:<name>`; give it `T` in place of an issue, `W`, and the open findings. Scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/`.
 
+Before every `Agent` call, print one line: `<agent> picked up <what> with model <model>`, e.g. `investigator picked up #12 with model haiku`.
+
 1. Worktree: `B` is `task-<stamp>` (`Get-Date -Format yyyyMMdd-HHmmss`), based on `origin/dev` if origin has `dev`, else the default branch. `git worktree add <repo>-<B> -b <B> <base>` beside the repo; that folder is `W`.
 2. Develop: `subagent_type: ai-workflow:implementer`, model sonnet. It commits on `B` in `W` and runs the tests; it opens no PR.
 3. Check: `subagent_type: ai-workflow:runtime-tester`. A failure goes back to the implementer, at most 3 rounds.
