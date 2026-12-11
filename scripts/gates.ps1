@@ -81,7 +81,8 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [switch]$Merge) 
         if ($c = @($e.items | Where-Object { $_.ref -like 'check:*' -and -not $_.passed })) { return & $end 'evidence' "The CI run does not report as passed: $($c.ref -join ', ')" }
         $out += "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
         if ($Merge) {
-            $v = Get-VisualReview $e.items "$base-evidence" ((gh issue view $issue --json title,body -q '.title + "\n\n" + .body') -join "`n") "$base-visual"
+            $t = gh issue view $issue --json title,body | ConvertFrom-Json   # no jq filter with quotes: Windows PowerShell 5.1 strips them from a native command line
+            $v = Get-VisualReview $e.items "$base-evidence" "$($t.title)`n`n$($t.body)" "$base-visual"
             if ($v.park -or $v.findings -or -not @($v.results | Where-Object { $_.verdict -eq 'accept' })) { return & $end 'evidence' "Visual review did not accept the evidence:`n$($v.findings)$($v.park)" }
         }
     }

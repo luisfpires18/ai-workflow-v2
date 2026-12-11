@@ -1,6 +1,6 @@
 {
   "name": "ai-workflow",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "author": { "name": "Luís F" },
   "description": "Issue-driven autonomous workflow: the /ai-workflow:run, issue, task, check and cleanup commands, runner scripts, agent prompts, and the hooks that go with them."
 }

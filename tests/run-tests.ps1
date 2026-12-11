@@ -438,6 +438,15 @@ $ctrl = '(?m)^\t*[^\t\r\n]+\t|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)'
 Check 'markdown: the pattern takes tab mid-line, BEL, stray CR and leaves leading tab, LF, CR-LF' ((@("a`tb", "a`ab", "a`rb", "`tx`r`ny`n") | ForEach-Object { $_ -match $ctrl }) -join ',') 'True,True,True,False'
 Check 'markdown: no control character in any .md of the repo' (@(git -C $root ls-files -co --exclude-standard '*.md' | Where-Object { (Test-Path (Join-Path $root $_)) -and [IO.File]::ReadAllText((Join-Path $root $_)) -match $ctrl }) -join ',') ''
 
+# --- gate.ps1 under Windows PowerShell 5.1: its header must set what lib.ps1 and review.ps1 read ($root, retries) ---
+$gate = Get-Content -Raw (Join-Path $scripts 'gate.ps1'); $tmp = Join-Path $scripts "gate-header-$PID.ps1"
+try {
+    Set-Content $tmp ($gate.Substring(0, $gate.IndexOf('$default = Get-Target')) + "`n(Get-Prompt 'visual-review' @{ DIR = 'd'; ITEMS = 'i'; ISSUE_TEXT = 't' }).Length -gt 0; `"`$MaxRetries `$RetryWaitMin`"") -Encoding UTF8
+    $out = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File $tmp -Issue 1 -Pr 1 2>&1
+    Check 'gate.ps1 (5.1): loads the visual-review prompt, retries are bounded' ($out -join ' ') 'True 2 5'
+} finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
+Check 'no jq filter with a double quote in a script (Windows PowerShell 5.1 drops it)' (@(Get-ChildItem $scripts -Filter *.ps1 | Select-String -Pattern "-q '[^']*`"").Count) 0
+
 # --- budget: v1 sank under rules, hooks and bulk. Raise a number only with the owner's yes. ---
 Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\rules.md')) -match '^- ').Count -le 8) $true
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
