@@ -28,8 +28,8 @@ New-Item -ItemType Directory -Force $logDir | Out-Null
 # What each size does. The size comes from the issue's Size or Type field, else triage.
 $tiers = @{
     investigation = @{ prompt = 'investigate';     pr = $false; model = 'sonnet'; step = 'INVESTIGATING', 'INVESTIGATION' }
-    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $false; fix = 1 }
-    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $true;  fix = 2; plan = $true }
+    small         = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $false }
+    standard      = @{ prompt = 'implement-issue'; pr = $true;  model = 'sonnet'; step = 'IMPLEMENTING', 'IMPLEMENTATION'; review = $true; plan = $true }
     large         = @{ prompt = 'split';           pr = $false; model = 'opus';   step = 'SPLITTING', 'SPLIT' }
 }
 if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size applies to one issue, not to a whole run.' }
@@ -49,7 +49,7 @@ function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
     $done = (gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json) |
         Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
-        Where-Object { Test-MilestoneDone $_.number }
+        Where-Object { $_.title -ne 'Unplanned' -and (Test-MilestoneDone $_.number) }   # Unplanned holds /ai-workflow:issue work that fits no milestone: never closed out
     foreach ($m in $done) {
         $lock = Lock-Work "milestone-$($m.number)"; if (-not $lock) { continue }
         try {
@@ -99,11 +99,15 @@ function Invoke-Issue([int]$issue, $lock) {
         $reason = ''                                             # non-empty = the runner parks the issue
         if ($tier.plan) { $reason = Invoke-PlanPhase $issue $issueText $base }
         if (-not $reason) {
-            foreach ($try in 1, 2) { if ((Invoke-Claude (Get-Prompt $tier.prompt @{ ISSUE = $issue }) "$base-$($tier.prompt).log" $model $tier.step -ProjectTools) -ne -1) { break } }   # timed out: a fresh session continues the branch, once
-            $human = (Get-Result "$base-$($tier.prompt).log" 'RESULT') -eq 'needs-human'
-            $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
-            $ok = $human -or $pr -or (Get-Issue $issue).state -ne 'OPEN'; Save-Metric 'accept' @{ ok = [bool]$ok }   # an exit 0 that left no PR and the issue open failed
-            if ($human) { $reason = 'The session needs a human decision; its question is on the issue.' } elseif (-not $ok) { $reason = "The $($tier.prompt) session ended without a result (no PR, issue still open)." }
+            # Never parks: five sessions on the tier's model, then opus until there is a result. A timed-out session is continued by the next.
+            for ($try = 1; ; $try++) {
+                $log = "$base-$($tier.prompt)$(if ($try -gt 1) { $try }).log"; $note = if ($try -gt 1) { "`n`nAn earlier session ended without a result. $(if ($human) { 'No human will answer. Settle every open question yourself, write the choice and its reason, and finish.' } else { 'Continue from the branch with a different approach.' })" }
+                $null = Invoke-Claude ((Get-Prompt $tier.prompt @{ ISSUE = $issue }) + $note) $log $(if ($try -gt 5) { 'opus' } else { $model }) $tier.step -ProjectTools
+                $human = (Get-Result $log 'RESULT') -eq 'needs-human'
+                $pr = if ($tier.pr) { gh pr list --head "issue-$issue" --state open --json number -q '.[0].number' }
+                $ok = $pr -or (Get-Issue $issue).state -ne 'OPEN'; Save-Metric 'accept' @{ ok = [bool]$ok }   # an exit 0 that left no PR and the issue open failed
+                if ($ok) { break }
+            }
         }
         if (-not $reason -and $pr) { $reason = Invoke-PrLoop $issue $pr $tier $model $issueText $base }
         if ($reason) { Park $issue $reason $base }

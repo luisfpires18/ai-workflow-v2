@@ -247,8 +247,8 @@ function Get-Verdict { $v, $global:verdicts = $global:verdicts; @{ verdict = $v;
 Check 'plan phase: major then minor goes on without parking' (Invoke-PlanPhase 1 'text' 'base') ''
 Check 'plan phase: major opens and closes a sub-issue' (@($global:calls -match '^issue (create|close 7)').Count) 2
 Check 'plan phase: minor findings go to the implementer' (@($global:calls -match 'Plan accepted with open findings').Count) 1
-$pb = Join-Path $env:TEMP "wf-plan-$PID"; Set-Content "$pb-plan1.log" "question`nRESULT: needs-human"
-Check 'plan phase: a planner that asks a human parks the issue' ([bool](Invoke-PlanPhase 1 'text' $pb)) $true
+$pb = Join-Path $env:TEMP "wf-plan-$PID"; Set-Content "$pb-plan1.log" "question`nRESULT: needs-human"; $global:verdicts = 'accept'
+Check 'plan phase: a planner that asks a human plans again, never parks' "$(Invoke-PlanPhase 1 'text' $pb)|$($global:verdicts)" '|'
 Remove-Item "$pb-plan1.log"
 function gh { $global:calls += "$args" }; $global:calls = @()
 Check 'sub-issue not created: returns 0, links nothing' "$(New-SubIssue 1 't' 'f') $($global:calls.Count)" '0 1'
@@ -275,7 +275,7 @@ $agents = @(
     @('investigator', 'sonnet', 'Models: Light haiku, Default sonnet, Deep opus, Complex fable. Advisors: Neon (Complex).', $false),
     @('planner', 'opus', 'Models: Light sonnet, Default opus, Deep fable. Advisors: Neon (Light, Default), Astra (Deep).', $false),
     @('plan-reviewer', 'fable', 'Models: fable.', $true),
-    @('implementer', 'sonnet', 'Models: sonnet; escalation opus takes over a blocked task.', $false),
+    @('implementer', 'sonnet', 'Models: sonnet; escalation opus takes over after five blocked attempts, to completion.', $false),
     @('code-reviewer', 'fable', 'Models: fable.', $true),
     @('runtime-tester', 'sonnet', 'Models: sonnet.', $true),
     @('functional-tester', 'sonnet', 'Models: sonnet. Advisors: Sol, Neon.', $true),
@@ -328,7 +328,7 @@ $at = @($phases | ForEach-Object { [regex]::Match($cmd, "(?m)^\d+\. $([regex]::E
 Check 'issue command: the phases are numbered steps, in order' ((@($at | Where-Object { $_ -gt 0 }).Count -eq $phases.Count) -and (($at | Sort-Object) -join ',') -eq ($at -join ',')) $true
 function Test-Order($t, [string[]]$parts) { $at = -1; foreach ($x in $parts) { $i = $t.IndexOf($x, [Math]::Max($at, 0), [StringComparison]::Ordinal); if ($i -lt 0 -or ($at -ge 0 -and $i -le $at)) { return $false }; $at = $i }; $true }
 $kind = { param($n) [regex]::Match($cmd, "(?m)^- ``$n``:.*$").Value }
-Check 'issue command: technical retries on sonnet, then opus, then invalid-plan' (Test-Order (& $kind 'technical') 'implementer', 'sonnet', 'different approach', 'two distinct failed attempts', 'opus', 'invalid-plan', 'any other agent', 'opus', 'invalid-plan') $true
+Check 'issue command: technical retries on sonnet, then opus, then invalid-plan' (Test-Order (& $kind 'technical') 'implementer', 'sonnet', 'different approach', 'five distinct failed attempts', 'opus', 'to completion', 'never stop the issue', 'any other agent', 'opus', 'until it answers') $true
 Check 'issue command: invalid-plan goes to step 4, then step 5 even on Light' (Test-Order (& $kind 'invalid-plan') 'step 4', 'step 5', 'Light included', 'before any further development') $true
 $ext = & $kind 'external'
 Check 'issue command: external comments, releases, checks the release, stops, never merges' ((Test-Order $ext 'gh issue comment N', 'No label, no merge, no question', 'cd', 'claim.ps1 -Issue N -Release', '#N RELEASED', 'stop') -and $ext -match 'BLOCKED: external: <what> \S+ unblocks when <condition>' -and $ext -notmatch 'gate\.ps1|-Merge|needs-human') $true

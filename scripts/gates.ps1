@@ -115,20 +115,18 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [string]$verdict
 # Works an open PR until it is merged or parked. Returns '' or the reason to park.
 function Invoke-PrLoop([int]$issue, [int]$pr, $tier, [string]$model, [string]$issueText, [string]$base) {
     # Each review is the next round of the ladder (Get-Verdict). Major: a sub-issue, a fix, the next round, until accepted. Minor: one fix, no new review.
-    # A visual rejection: a fix, a new review; after 3, or with no verdict, opus at xhigh effort alone judges the evidence ($final) until it accepts. Failing checks or CI park after $tier.fix fixes.
+    # A visual rejection: a fix, a new review; after 3, or with no verdict, opus at xhigh effort alone judges the evidence ($final) until it accepts. Failing checks, CI, a timeout, no verdict or a failed merge go to the fixer (opus from round 2); nothing parks.
     $reason = ''; $rejects = 0; $final = $false
-    $reviewer = 'nobody (small task)'; $review = $tier.review; $reviews = 0; $fails = 0
+    $reviewer = 'nobody (small task)'; $review = $tier.review; $reviews = 0
     for ($round = 1; -not $reason; $round++) {
         $sub = 0; $head = gh pr view $pr --json headRefOid -q .headRefOid   # what this round checks and reviews; only it may merge
         $g = Invoke-CheckGate $issue $pr $base $round
-        if ($g.timeout) { $reason = $g.fail; break }
+        if ($g.timeout) { Say "CHECKS TIMED OUT: CHECKING AGAIN."; continue }
         $findings = $g.fail
-        if ($findings) {
-            if (++$fails -gt $tier.fix) { $reason = "PR #$pr still failed its checks or CI after $($tier.fix) fix rounds. Last findings:`n`n$findings"; break }
-        } elseif ($review) {
+        if (-not $findings -and $review) {
             $r = Get-Review $issue $pr $issueText "$base-review$round" -Round (++$reviews)
             $reviewer = $r.reviewer
-            if (-not $r.verdict) { $reason = "No reviewer returned a verdict. Last log: ``$($r.log)``"; break }
+            if (-not $r.verdict) { Say 'NO REVIEWER RETURNED A VERDICT: REVIEWING AGAIN.'; $reviews--; continue }
             $open = $r.findings
             if ($r.verdict -eq 'major') {
                 $findings = $open; $sub = New-SubIssue $issue "Major review findings on PR #$pr (round $round)" $open
@@ -139,9 +137,9 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $tier, [string]$model, [string]$is
         }
         if (-not $findings) {   # last, so it judges the head that would be merged
             $v = Invoke-VisualGate $issue $pr $issueText $base $round -Final:$final
-            if ($v.park -and $final) { $reason = $v.park; break }
-            if ($v.park -or ($v.findings -and ++$rejects -gt 3 -and -not $final)) { Say 'NO ACCEPTED EVIDENCE YET. OPUS XHIGH GIVES THE FINAL VERDICT.'; $final = $true; continue }
-            if ($v.findings) {
+            if ($v.park -and $final) { $findings = $v.park }   # never parks: the fixer gets what is missing
+            elseif ($v.park -or ($v.findings -and ++$rejects -gt 3 -and -not $final)) { Say 'NO ACCEPTED EVIDENCE YET. OPUS XHIGH GIVES THE FINAL VERDICT.'; $final = $true; continue }
+            elseif ($v.findings) {
                 $findings = $v.findings; $sub = New-SubIssue $issue "Visual review findings on PR #$pr (round $round)" $findings
             }
         }
@@ -149,10 +147,8 @@ function Invoke-PrLoop([int]$issue, [int]$pr, $tier, [string]$model, [string]$is
             if ((gh pr view $pr --json headRefOid -q .headRefOid) -ne $head) { Say "PR #$pr GOT A NEW COMMIT: CHECKING IT AGAIN."; $review = $tier.review; continue }; $seen = if ($v.by) { " Visual evidence accepted by $($v.by)." }
             Leave-Branch   # step off the PR branch so it can be deleted
             gh pr merge $pr --squash --delete-branch --match-head-commit $head | Out-Null
-            if ($LASTEXITCODE -ne 0) { $reason = "PR #$pr was accepted but merging failed (conflict or branch protection)."; break }
-            gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round.$seen" | Out-Null
-            Say "#$issue MERGED."
-            break
+            if ($LASTEXITCODE -eq 0) { gh issue close $issue --comment "Merged PR #$pr. Reviewed by $reviewer, accepted in round $round.$seen" | Out-Null; Say "#$issue MERGED."; break }
+            $findings = "PR #$pr was accepted but merging failed (conflict or branch protection). Update the branch from its base and resolve the conflicts."
         }
         $null = Invoke-Claude (Get-Prompt 'fix-review' @{ ISSUE = $issue; PR = $pr; FINDINGS = $findings }) "$base-fix$round.log" $(if ($round -ge 2) { 'opus' } else { $model }) 'FIXING', 'FIX' -ProjectTools   # a second failure goes to the stronger model
         if ($sub) { gh issue close $sub --comment "Fixed on PR #$pr." | Out-Null }

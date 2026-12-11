@@ -15,7 +15,7 @@ function Invoke-Checks { $global:checks }
 function Invoke-Agent { $c, $global:codes = $global:codes; [int]$c }
 function Get-HeadProblem { $d, $global:dirty = $global:dirty; $d }
 function Get-Review { $global:ladder = "$args" -replace '.*-Round (\d+).*', '$1'; $v, $global:verdicts = $global:verdicts; if (-not $v) { $v = 'accept' }; @{ verdict = $v; reviewer = 'codex'; log = 'l'; findings = $(if ($v -ne 'accept') { 'F' }) } }
-function Invoke-Claude { $global:fixes++ }
+function Invoke-Claude { $global:fixes++; if ($global:fixes -ge 3) { $global:checks = ''; $global:prBase = $(if ($default) { $default } else { 'master' }) } }   # the third fix makes failing checks pass
 function New-SubIssue { $global:calls += 'sub-issue'; 7 }
 function Get-LogTail { if ($global:ci) { $global:ci } else { 'F' } }
 function Get-Prompt { 'p' }
@@ -36,7 +36,7 @@ function Loop([string[]]$verdicts = 'accept', [string]$failing = '', [string[]]$
     $global:visual = $visual; $global:collected = 0; $global:reviews = 0; $global:codes = @(); $global:dirty = @(); $global:ci = ''; $global:sha = ''; $global:ghFail = ''; $global:mergeCode = 0; $global:prBase = $prBase
     if ($visual) { Remove-Item "$base-triage.log" -ErrorAction SilentlyContinue }
     else { Set-Content "$base-triage.log" 'EVIDENCE: none' }
-    Invoke-PrLoop 1 5 @{ review = $true; fix = 2 } 'sonnet' 'text' $base
+    Invoke-PrLoop 1 5 @{ review = $true } 'sonnet' 'text' $base
 }
 function Merges { @($global:calls -match '^pr merge').Count }
 
@@ -48,8 +48,8 @@ Check 'loop: every review is the next round of the ladder' "$(Loop 'major', 'maj
 Check 'loop: major never parks, fixes go on past round 6 until accepted' "$(Loop 'major', 'major', 'major', 'major', 'major', 'major', 'major')|$global:ladder|$global:fixes|$(Merges)" '|8|7|1'
 
 Check 'loop: minor is fixed once without a new review' "$(Loop 'minor', 'never')|$global:fixes|$(Merges)|$($global:verdicts)" '|1|1|never'
-Check 'loop: failing checks park after the fix cap' "$((Loop -failing 'boom') -match 'after 2 fix rounds')|$global:fixes|$(Merges)" 'True|2|0'
-Check 'loop: a PR with another base goes to the fixer and parks at the fix cap, never merged' "$((Loop -prBase 'dev') -match "targets 'dev'")|$global:fixes|$(Merges)" 'True|2|0'
+Check 'loop: failing checks never park, fixes go on until they pass' "$(Loop -failing 'boom')|$global:fixes|$(Merges)" '|3|1'
+Check 'loop: a PR with another base goes to the fixer until it is retargeted' "$(Loop -prBase 'dev')|$global:fixes|$(Merges)" '|3|1'
 $global:heads = 'a', 'b', 'b', 'b'
 Check 'loop: a push after the review is checked again, then merged by its sha' "$(Loop 'accept', 'accept', 'never')|$global:fixes|$(@($global:calls -match '^pr merge .*--match-head-commit b$').Count)|$($global:verdicts)" '|0|1|never'
 
@@ -64,7 +64,7 @@ Check 'gate: reject, fix, new collection and review, merge' "$(Loop -visual 'r',
 Check 'gate: a rejection opens and closes a sub-issue' "$(@($global:calls -eq 'sub-issue').Count)|$(@($global:calls -match '^issue close 7').Count)" '1|1'
 Check 'gate: a fourth rejection goes to the final reviewer, fixes go on until it accepts' "$(Loop -visual 'r', 'r', 'r', 'r', 'r', 'a')|$global:final|$global:fixes|$(Merges)" '|True|4|1'
 Check 'gate: unverified goes to the final reviewer without a fix' "$(Loop -visual 'p', 'a')|$global:final|$global:fixes|$(Merges)" '|True|0|1'
-Check 'gate: evidence still missing for the final reviewer parks' "$(Loop -visual 'm', 'm')|$global:reviews|$global:fixes|$(Merges)" 'missing|0|0|0'
+Check 'gate: evidence still missing for the final reviewer goes to the fixer' "$(Loop -visual 'm', 'm')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
 Check 'gate: stale evidence goes to the fixer, not a reviewer' "$(Loop -visual 's', 'a')|$global:reviews|$global:fixes|$(Merges)" '|1|1|1'
 Check 'gate: after minor code findings the final head is judged' "$(Loop 'minor' -visual 'a')|$global:collected|$(Merges)" '|1|1'
 # --- the merge gate: a command, not a loop; every refusal asserts that nothing merged ---

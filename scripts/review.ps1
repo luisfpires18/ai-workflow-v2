@@ -119,17 +119,17 @@ function Invoke-PlanPhase([int]$issue, [string]$issueText, [string]$logBase) {
         if ($comments | Where-Object { $_ -match '^\s*Plan accepted' }) { return '' }
         if ($round -eq 1) { $brief = Get-Brief $issue $issueText $logBase; if (-not $brief) { $brief = 'None. Investigate the repository yourself.' } }
         $null = Invoke-Claude (Get-Prompt 'plan' @{ ISSUE = $issue; FINDINGS = $findings; BRIEF = $brief }) "$logBase-plan$round.log" 'fable' 'PLANNING', 'PLAN' -ProjectTools
-        if ($sub) { gh issue close $sub --comment "Plan of #$issue revised." | Out-Null }
-        if ((Get-Result "$logBase-plan$round.log" 'RESULT') -eq 'needs-human') { return 'The planner needs a human decision; its question is on the issue.' }
+        if ($sub) { gh issue close $sub --comment "Plan of #$issue revised." | Out-Null; $sub = 0 }
+        if ((Get-Result "$logBase-plan$round.log" 'RESULT') -eq 'needs-human') { $findings = 'No human will answer. Settle every open question yourself, write the choice and its reason, and finish.'; continue }   # never parks: no owner at night
         $issueNow = gh issue view $issue --json comments | ConvertFrom-Json
         $plan = @($issueNow.comments | ForEach-Object { [string]$_.body } | Where-Object { $_ -match '^\s*## Plan' }) | Select-Object -Last 1
-        if (-not $plan) { return 'The planning session posted no `## Plan` comment.' }
+        if (-not $plan) { $findings = 'The last session posted no `## Plan` comment. Post one.'; continue }
         $r = Get-Verdict (Get-Prompt 'plan-review' @{ ISSUE = $issue; ISSUE_TEXT = $issueText; PLAN = $plan }) "$logBase-planreview$round" 'REVIEWING THE PLAN', 'PLAN REVIEW' -Round $round
         if ($r.verdict -eq 'accept') {
             gh issue comment $issue --body "Plan accepted by $($r.reviewer)." | Out-Null
             return ''
         }
-        if (-not $r.verdict) { return "No reviewer returned a verdict on the plan. Last log: ``$($r.log)``" }
+        if (-not $r.verdict) { continue }   # no verdict: plan and review again, never park
         $findings = $r.findings
         if ($r.verdict -eq 'minor' -or $round -ge 13) {   # the code review is the gate, so the plan never parks on findings
             gh issue comment $issue --body-file (Save-Body "Plan accepted with open findings from $($r.reviewer). The implementer settles them:`n`n$findings") | Out-Null

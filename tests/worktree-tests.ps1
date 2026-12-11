@@ -147,7 +147,7 @@ Check 'close-out: done, no report: one run' $global:runs 1
 $ForceSize = 'small'; $tiers = @{ small = @{ prompt = 'implement-issue'; pr = $true; model = 'sonnet'; step = 'I', 'I' } }; $spool = "$env:LOCALAPPDATA\ai-workflow\metrics-spool"
 function Exit-Worktree { }; function Get-Prompt { 'p' }; function Invoke-PrLoop { '' }; function Invoke-Claude { $script:mx = @{ id = "impl$PID" } }; function Park { $global:calls += 'park' }
 function gh { if ("$args" -match '^pr list') { $global:pr } }; function Get-Issue { $r = $global:info; $global:info = [pscustomobject]@{ state = $global:after }; $r }
-foreach ($c in @(@{ pr = ''; after = 'OPEN'; want = 'False|park' }, @{ pr = '7'; after = 'OPEN'; want = 'True|' }, @{ pr = ''; after = 'CLOSED'; want = 'True|' })) {
+foreach ($c in @(@{ pr = '7'; after = 'OPEN'; want = 'True|' }, @{ pr = ''; after = 'CLOSED'; want = 'True|' })) {
     $global:calls = @(); $global:pr = $c.pr; $global:after = $c.after; $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
     Invoke-Issue 41 (Lock-Work 'issue-41')
     Check "metrics: an implementation with PR '$($c.pr)' and the issue $($c.after) counts as ok" "$((Get-Content -Raw "$spool\impl$PID.accept.json" -ErrorAction SilentlyContinue | ConvertFrom-Json).ok)|$($global:calls -join ',')" $c.want
@@ -155,15 +155,16 @@ foreach ($c in @(@{ pr = ''; after = 'OPEN'; want = 'False|park' }, @{ pr = '7';
 }
 # run loop paths: the stub session writes its log line and returns its exit code
 function Invoke-PrLoop { $global:calls += 'prloop'; '' }
-function Invoke-Claude { param($p, $log) $global:runs++; if ($global:line) { Set-Content $log $global:line }; $global:code }
+function Invoke-Claude { param($p, $log, $model) $global:runs++; $global:models += $model; $global:prompts += $p; if ($global:line) { Set-Content $log $global:line }; $global:code }
+function gh { if ("$args" -match '^pr list' -and $global:runs -ge $global:prAt) { '7' } }
 foreach ($c in @(
-        @{ n = 'needs-human RESULT parks'; line = 'RESULT: needs-human'; code = 0; pr = '';  want = '2|park' },
-        @{ n = 'timed out twice: retried once, then parks'; line = ''; code = -1; pr = ''; want = '3|park' },
-        @{ n = 'done run with a PR reaches the PR step'; line = 'RESULT: done'; code = 0; pr = '7'; want = '2|prloop' })) {   # runs: one triage, then the implementation
-    $global:runs = 0; $global:calls = @(); $global:pr = $c.pr; $global:line = $c.line; $global:code = $c.code; $global:after = 'OPEN'
+        @{ n = 'needs-human: asked again to decide, then the PR step'; line = 'RESULT: needs-human'; code = 0; prAt = 3; want = '3|prloop|sonnet|True' },
+        @{ n = 'no result: five on the tier model, then opus until a PR'; line = ''; code = -1; prAt = 8; want = '8|prloop|opus|False' },
+        @{ n = 'done run with a PR reaches the PR step'; line = 'RESULT: done'; code = 0; prAt = 2; want = '2|prloop||False' })) {   # runs: one triage, then the implementation
+    $global:runs = 0; $global:calls = @(); $global:models = @(); $global:prompts = @(); $global:prAt = $c.prAt; $global:line = $c.line; $global:code = $c.code; $global:after = 'OPEN'
     $global:info = [pscustomobject]@{ state = 'OPEN'; title = 't'; body = '- [ ] works'; milestone = $null }
     Invoke-Issue 42 (Lock-Work 'issue-42')
-    Check "run loop: $($c.n)" "$global:runs|$($global:calls -join ',')" $c.want
+    Check "run loop: $($c.n)" "$global:runs|$($global:calls -join ',')|$(if ($global:runs -gt 2) { $global:models[-1] })|$($global:prompts[-1] -match 'No human will answer')" $c.want
     Remove-Item "$spool\impl$PID.*" -ErrorAction SilentlyContinue
 }
 $script:mx = $null; $ForceSize = ''; Remove-Item function:Exit-Worktree, function:Get-Prompt, function:Invoke-PrLoop

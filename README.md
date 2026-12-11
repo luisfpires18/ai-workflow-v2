@@ -24,9 +24,9 @@ then, per milestone with no open issue left:
 - **Review** (plan and PR, runner and `/ai-workflow:issue`) climbs a ladder, one rung per round: Luna + Hydrogen, Terra + Neon, Sol + Neon, Astra + Carbon (codex + agy), each at low, medium, high effort. agy's Gemini out of usage passes to agy's Claude; neither answering, Claude reviews at the rung's level. Round 13 is the final verdict: Fable medium, Opus if Fable is out. The `$ladder` in `scripts/review.ps1`.
 - **Verdict** of a plan or PR review: accepted, or need changes. It counts only from the answer of a reviewer that finished (codex: its `-o` file; agy: the `response` of its JSON result), never from the echoed prompt. Major: the findings become a sub-issue that is worked at once (the plan is revised, the PR is fixed), then a new review on the next rung. Minor: the findings are posted and the work goes on; on a PR one fix session applies them first. A plan still major after the final verdict goes on with its findings posted. A PR still major is fixed and judged again by the final verdict until it accepts: it never merges with a major finding.
 - **Visual review**: see below.
-- **Checks or CI** still failing after the fix rounds, a timeout, or no result: the issue is parked with a comment and the run does not pick it again. The loop goes on; only issues that depend on it wait.
+- **Never parks on work**: failing checks or CI, a timeout, no verdict, a failed merge, missing evidence or a session with no result go back to a fixer or a new session (five on the tier's model, then opus until done). A question for a human is answered by the next session itself. Only an issue without acceptance criteria, or a worktree it cannot commit, parks.
 - **Usage limit or API error**: waits and retries the same step. **Crash**: start `run.ps1` again; it continues from the branch and PR.
-- **Small change without an issue**: ask Claude in a normal session. The runner is for issues.
+- **Work without an issue**: `/ai-workflow:issue "<description>"` files it first (its milestone, else `Unplanned`, which is never closed out); `/ai-workflow:task "<description>"` files nothing and ends in a PR you merge.
 
 ## Hard rules
 
@@ -50,11 +50,11 @@ For criteria about something to see or hear (UI, gameplay, animation, movement, 
 
 The implementer lists it in the PR body under `## Evidence`; the manifest format is in [prompts/implement-issue.md](prompts/implement-issue.md) (the agent's own copy: [agents/implementer.md](agents/implementer.md)).
 
-- The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence **parks** the issue. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
+- The runner copies each file to the log folder with its sha256. Missing, empty or unreadable evidence goes to the fixer. Stale evidence (a commit after `Head` that touches anything else) or a bad manifest line goes to the fixer.
 - Video becomes frames: 3 to 8 per window, one every 0.25 s or less often for long windows, at most 24 per clip, each named by its millisecond. A clip over 2.5 s needs windows.
 - `audio` and `timing` (smoothness too) are never judged from frames. They need `check:<name>`: a line of this round's `.ai/checks.sh` or CI run log must report that test as passed (`ok`, `PASS`, a tick), and the reviewer must confirm the test asserts the property. Otherwise the issue parks.
 - `codex` and `agy` (Gemini) each review alone and read-only. If neither is installed or has usage left, a read-only Claude Opus session reviews, marked as reduced independence. Nothing buys extra credits.
-- Any rejection wins: sub-issue, fix, new evidence, new review; after 3 fixes the issue parks. A reviewer that cannot tell, skips an item, a file or a frame, or fails parks it. Each round posts one PR comment with reviewers, models, observations and why one did not run.
+- Any rejection wins: sub-issue, fix, new evidence, new review; after 3 fixes opus at xhigh judges alone, until it accepts. A reviewer that cannot tell, skips an item, a file or a frame, or fails sends it to the final judge. Each round posts one PR comment with reviewers, models, observations and why one did not run.
 - Fun, feel and art direction are the owner's to judge.
 
 ### What the reviewers can take in
@@ -103,7 +103,7 @@ From a Claude Code session in the target repo, with the plugin installed: `/ai-w
 
 One issue from the shell: `.\scripts\run.ps1 -Repo <path> -Issue 324 [-Size small]`. `-Size` overrides the issue's size for that run; risk always comes from the issue.
 
-Sizes, models and fix rounds: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
+Sizes and models: the `$tiers` table at the top of `scripts/run.ps1`. Logs: `%LOCALAPPDATA%\ai-workflow\logs\<repo>\`, one file per step. Self-check (offline): `.\tests\run-tests.ps1`.
 
 Metrics (issue, role, model, tokens, duration, result, retries) are recorded once the private `luisfpires18/ai-analysis` repo is cloned to `%LOCALAPPDATA%\ai-analysis`; `python query.py` there prints cost and failure rate per model. No AI call is made, and a recording that fails changes nothing in a step.
 
@@ -113,7 +113,7 @@ A Claude session gets one read-only answer from other agents with `powershell -F
 
 ## Plugin and hooks
 
-The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run`, `issue`, `check` and `cleanup` commands and two hooks, which exist only where the plugin is enabled:
+The repo is also the Claude Code plugin `ai-workflow` and its own marketplace. It adds the `/ai-workflow:run`, `issue`, `task`, `check` and `cleanup` commands and two hooks, which exist only where the plugin is enabled:
 
 | Hook | Event | What it does |
 |---|---|---|
