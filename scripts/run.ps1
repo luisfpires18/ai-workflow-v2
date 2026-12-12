@@ -48,7 +48,7 @@ $closeouts = @{}
 function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
     $done = (Read-Gh { gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' }) |
-        Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
+        Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match (Get-MsPattern $Milestone) } |
         Where-Object { $_.title -ne 'Unplanned' -and (Test-MilestoneDone $_.number) }   # Unplanned holds /ai-workflow:issue work that fits no milestone: never closed out
     foreach ($m in $done) {
         $lock = Lock-Work "milestone-$($m.number)"; if (-not $lock) { continue }

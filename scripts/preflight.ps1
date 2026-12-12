@@ -12,7 +12,7 @@ try {
     $state = @{}; $deps = @{}
     foreach ($i in $all) {
         $state[[int]$i.number] = $i.state
-        $deps[[int]$i.number] = @(foreach ($m in [regex]::Matches([string]$i.body, '(?i)(?:depends on|blocked by)[:\s]*((?:#\d+[\s,]*)+)')) { foreach ($d in [regex]::Matches($m.Groups[1].Value, '#(\d+)')) { [int]$d.Groups[1].Value } })
+        $deps[[int]$i.number] = @(Get-DependsOn $i.body)
     }
     # True when $n can reach itself through open issues.
     function Test-Cycle([int]$n) {
@@ -25,8 +25,7 @@ try {
         }
         $false
     }
-    $msPattern = '^' + [regex]::Escape($Milestone) + '(?![\w.])'
-    foreach ($i in $all | Where-Object { $_.state -eq 'OPEN' -and (-not $Milestone -or ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match $msPattern))) }) {
+    foreach ($i in $all | Where-Object { $_.state -eq 'OPEN' -and (-not $Milestone -or ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match (Get-MsPattern $Milestone)))) }) {
         $n = [int]$i.number; $body = [string]$i.body; $labels = @($i.labels.name); $why = @()
         if (-not $body.Trim()) { $why += 'empty body' }
         elseif ($body -match '(?m)^###\s') { foreach ($f in 'Type', 'Size', 'Risk', 'Goal') { if (-not (Get-BodyField $body $f)) { $why += "$f is empty" } } }
