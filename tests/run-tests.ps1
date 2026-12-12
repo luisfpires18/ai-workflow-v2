@@ -171,8 +171,8 @@ Check 'metrics: a slow recorder is not waited for' "$(Step-Agent)|$($global:took
 Set-Content $rp "import sys; sys.exit('boom')"
 Check 'metrics: a recorder that fails' "$(Step-Agent)" '3|7'
 function Get-Item { throw 'denied' }; Remove-Item $log
-Check 'metrics: a start that fails runs the original command' "$(Step-Agent)|$((Get-Content $log) -join '')|$(@(Get-ChildItem $spool -ErrorAction SilentlyContinue).Count)" '3|7|-p --model haiku|0'
-Remove-Item function:Get-Item
+try { Check 'metrics: a start that fails runs the original command' "$(Step-Agent)|$((Get-Content $log) -join '')|$(@(Get-ChildItem $spool -ErrorAction SilentlyContinue).Count)" '3|7|-p --model haiku|0' }
+finally { Remove-Item function:Get-Item }
 $env:PATH = "$mt\bin;$env:SystemRoot\System32"
 Check 'metrics: no python' "$(Step-Agent)" '3|7'
 $env:PATH = $oldPath; Remove-Item $mt, $spool, (Split-Path $rp) -Recurse -Force -ErrorAction SilentlyContinue; $script:mx = $null
