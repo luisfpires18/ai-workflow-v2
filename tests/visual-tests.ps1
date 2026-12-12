@@ -82,6 +82,9 @@ Check 'merge gate: without -Merge it prints the evidence folder and items and re
 Fresh2; Check 'merge gate: -Merge reviews the evidence itself and merges on accept' "$(Word (Gate 'a' -Merge))|$global:reviews" 'merged|1|1'
 foreach ($c in @('a rejection', 'r'), @('an unverified item', 'p')) { Fresh2; Check "merge gate: $($c[0]) refuses with the findings" (Word (Gate $c[1] -Merge)) 'evidence|0' }
 Remove-Item "$base-*"
+Check 'Read-Gh: a failed gh throws' $(try { Read-Gh { cmd /c exit 1 } } catch { "$_" }) 'gh failed (exit 1): cmd /c exit 1'
+$global:LASTEXITCODE = 1
+Check 'Read-Gh: success parses JSON despite a stale exit code' (Read-Gh { '{"a":1}' }).a 1
 
 # --- evidence.ps1 ---
 . (Join-Path $scripts 'evidence.ps1')
