@@ -39,8 +39,8 @@ function Get-Issue([int]$n) {
     gh issue view $n --json state,title,body,milestone | ConvertFrom-Json
 }
 function Park([int]$n, [string]$reason, [string]$logs) {
-    Say "#$n PARKED: $(($reason -split "`n")[0])"
-    gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
+    Say "#$n PARKED: $(($reason -split "`n")[0]). Logs: $logs-*.log"
+    gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason") | Out-Null
 }
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
 # then works them) or a closed report issue. The owner closes the milestone; the runner never does.
