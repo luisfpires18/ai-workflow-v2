@@ -130,13 +130,13 @@ Remove-Item $ev -Recurse -Force
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later
 Remove-Item $log
-# the kill takes the whole tree: a grandchild that would write "late" after 9 s must not
+# the kill takes the whole tree: the grandchild records its pid, and that process must be gone
 $tk = Join-Path $env:TEMP "wf-tree-$PID"; New-Item -ItemType Directory $tk | Out-Null
-function Child([int]$sleep) { Remove-Item "$tk\*" -ErrorAction SilentlyContinue; "powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("sc '$tk\started' 1; Start-Sleep $sleep; sc '$tk\late' 1")) }
+function Child([int]$sleep) { Remove-Item "$tk\*" -ErrorAction SilentlyContinue; "powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("sc '$tk\started' `$PID; Start-Sleep $sleep; sc '$tk\late' 1")) }
 Check 'tree kill control: a child that finishes in time leaves its late file' "$(Invoke-Agent (Child 1) '' $log 60 $env:TEMP)|$(Test-Path "$tk\late")" '0|True'
-$t0 = Get-Date; $code = Invoke-Agent (Child 9) '' $log 1 $env:TEMP
-while (((Get-Date) - $t0).TotalSeconds -lt 14) { Start-Sleep 1 }
-Check 'timeout kills the grandchildren too' "$code|$(Test-Path "$tk\started")|$(Test-Path "$tk\late")" '-1|True|False'
+$code = Invoke-Agent (Child 60) '' $log 1 $env:TEMP
+$g = Get-Process | Where-Object Id -eq (Get-Content "$tk\started" -ErrorAction SilentlyContinue)
+Check 'timeout kills the grandchildren too' "$code|$(Test-Path "$tk\started")|$(!$g -or $g.WaitForExit(5000))" '-1|True|True'
 Remove-Item $tk -Recurse -Force; Remove-Item $log -ErrorAction SilentlyContinue
 
 # --- metrics: what Invoke-Agent spools for ai-analysis, with a fake record.py and a fake claude ---
