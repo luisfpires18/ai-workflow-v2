@@ -3,11 +3,12 @@
 # Skipped: issues in -Exclude, and issues whose body says "Depends on #N" (or "Blocked by #N") while #N is open. -Milestone (title or number) limits the pick.
 param([string]$Repo = (Get-Location).Path, [string]$Milestone = '', [int[]]$Exclude = @(), [int[]]$Running = @())
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'issues.ps1')
 Push-Location $Repo
 try {
-    $issues = gh issue list --state open --limit 500 --json number,body,milestone,labels | ConvertFrom-Json
+    $issues = Read-Gh { gh issue list --state open --limit 500 --json number,body,milestone,labels }
     if (-not $issues) { return }; $open = @{}; foreach ($i in $issues) { $open[[int]$i.number] = $true }
-    $milestones = gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" | ConvertFrom-Json
+    $milestones = Read-Gh { gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" }
     $rank = @{}; $r = 0
     $milestones | Sort-Object @{ e = { if ($_.due_on) { [datetime]$_.due_on } else { [datetime]::MaxValue } } }, number |
         ForEach-Object { $rank[[int]$_.number] = $r++ }
@@ -22,17 +23,12 @@ try {
             $taskDeps[$id] = @([regex]::Matches($t.Groups[2].Value, '#(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
         }
     }
-    # -Milestone matches the number, the full title, or its leading code: "M13" finds "M13: Balance", not "M13.1" or "M130".
-    $msPattern = '^' + [regex]::Escape($Milestone) + '(?![\w.])'
     $free = { @($args[0].labels.name) -contains 'no-dependencies' }; if (@($issues | Where-Object { $Running -contains [int]$_.number -and -not (& $free $_) })) { return }
     $candidates = $issues | Where-Object {
         foreach ($dep in $taskDeps[[int]$_.number]) { if ($open[$dep]) { return $false } }
-        if ($Milestone -and -not ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match $msPattern))) { return $false }
+        if ($Milestone -and -not ($_.milestone -and ("$($_.milestone.number)" -eq $Milestone -or $_.milestone.title -match (Get-MsPattern $Milestone)))) { return $false }
         if ($Exclude -contains [int]$_.number -or ($Running -and -not (& $free $_))) { return $false }
-        # "Depends on #12", or the issue form's "### Depends on" field holding "#12 #15".
-        foreach ($m in [regex]::Matches([string]$_.body, '(?i)(?:depends on|blocked by)[:\s]*((?:#\d+[\s,]*)+)')) {
-            foreach ($d in [regex]::Matches($m.Groups[1].Value, '#(\d+)')) { if ($open[[int]$d.Groups[1].Value]) { return $false } }
-        }
+        foreach ($d in Get-DependsOn $_.body) { if ($open[$d]) { return $false } }
         $true
     } | Sort-Object @{ e = { if ($_.milestone -and $rank.ContainsKey([int]$_.milestone.number)) { $rank[[int]$_.milestone.number] } else { [int]::MaxValue } } },
         @{ e = { if ($taskRank.ContainsKey([int]$_.number)) { $taskRank[[int]$_.number] } else { [int]::MaxValue } } }, number

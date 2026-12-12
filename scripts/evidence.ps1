@@ -24,7 +24,7 @@ function Get-FrameTimes([double]$d, [string]$windows) {
 }
 # Copies the evidence into $dir. Returns @{ items; head; park (nobody can review it); reject (stale or malformed, the fixer repairs it) }.
 function Get-Evidence([int]$issue, [int]$pr, [string]$dir) {
-    $view = gh pr view $pr --json headRefOid,body | ConvertFrom-Json; $m = Get-Manifest $view.body
+    $view = Read-Gh { gh pr view $pr --json headRefOid,body }; $m = Get-Manifest $view.body
     $r = @{ items = $m.items; head = $view.headRefOid; park = ''; reject = '' }
     if (-not $m.items.Count) { $r.park = 'Visual evidence is required, but the PR lists none under `## Evidence`.'; return $r }
     if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { $r.park = 'Evidence cannot be read: `ffmpeg` is not installed.'; return $r }

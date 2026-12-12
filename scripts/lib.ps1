@@ -30,7 +30,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
 # Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.
 function Get-Result([string]$Log, [string]$Key) {
     if (-not (Test-Path $Log)) { return '' }
-    $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + $Key + ':\s*([\w-]+)') | Select-Object -Last 1
+    $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + [regex]::Escape($Key) + ':\s*([\w-]+)') | Select-Object -Last 1
     if ($m) { $m.Matches[0].Groups[1].Value.ToLower() } else { '' }
 }
 # A log can hold the echoed prompt (codex), so verdicts are read from $Log.answer: codex writes it itself (-o), others get a copy here.
@@ -55,9 +55,9 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }
+function Wait-Retry([string]$Why, [string]$Tail) { Say "$Why RETRY IN $RetryWaitMin MIN.$Tail"; Start-Sleep -Seconds ($RetryWaitMin * 60) }
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it. $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'. Returns the exit code (-1 = timed out).
 function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir, [string]$Effort) {
-    # Lean start (about 8k tokens instead of 59k): no user CLAUDE.md, plugins, hooks, skills or MCP servers.
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
     # Work sessions in a project that ships its own .claude/settings.json follow that file: its plugins, its .mcp.json, and the account's connectors minus the project's deniedMcpServers. No user settings.
     # Not --strict-mcp-config here: it also removes connectors (LorEvolve and the like).
@@ -65,19 +65,17 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
-    if ("$model$Effort" -match '[&|<>^%"\s]') { throw "Bad model or effort: $model $Effort" }; if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+    if ("$model$Effort" -match '[&|<>^%"\s]') { throw "Bad model or effort: $model $Effort" }
     for ($try = 0; $try -le $MaxRetries; $try++) {
-        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
+        $flags = if ($model) { " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+        $code = Invoke-Agent "$cmd$flags" $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
         if ($code -eq -1) { Say "$("$model".ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
         if ($code -eq 0 -and -not (Test-LimitHit $log)) {
             if ($Step[1]) { Say "$("$model".ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
             return $code
         }
-        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus'); $try--; continue }
-        if ($try -lt $MaxRetries) {
-            Say "$("$model".ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
-            Start-Sleep -Seconds ($RetryWaitMin * 60)
-        }
+        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $try--; continue }
+        if ($try -lt $MaxRetries) { Wait-Retry "$("$model".ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR)." " LOG: $log" }
     }
     throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }

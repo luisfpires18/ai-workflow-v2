@@ -29,7 +29,10 @@ function Stop-Orphan([string]$name = 'runner-agent.pid') {
 # Returns '' or the reason to park. After Push-Location it never throws.
 function Enter-Worktree([ValidatePattern('^[\w.-]+$')][string]$key) {
     $script:Repo = "$source-$key"; git -C $source worktree prune
-    if (-not (Test-Path $Repo)) { git -C $source worktree add -q --detach $Repo "origin/$default"; if ($LASTEXITCODE -ne 0) { throw "Cannot create the worktree at $Repo" } }
+    if (-not (Test-Path $Repo)) {
+        $err = & { $ErrorActionPreference = 'Continue'; git -C $source worktree add -q --detach $Repo "origin/$default" 2>&1 }
+        if ($LASTEXITCODE -ne 0) { return "Cannot create the worktree at ${Repo}: $err" }
+    }
     Stop-Orphan; Push-Location $Repo; $script:Repo = (Get-Location).Path
     try { Sync-Default } catch { return "$_ The folder is kept." }
     if ($key -like 'issue-*') {

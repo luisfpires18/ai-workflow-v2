@@ -1,27 +1,13 @@
 # Script-enforced gates, dot-sourced by run.ps1 (uses its $Repo, $default, $TimeoutMin and functions).
-# Value under a "### Name" heading of an issue-form body ('' if absent or left empty).
-function Get-BodyField([string]$body, [string]$name) {
-    $m = [regex]::Match($body, "(?im)^###\s*$name[^\r\n]*\r?\n+\s*([^\r\n#][^\r\n]*)")
-    if ($m.Success -and $m.Groups[1].Value -notmatch '^_No response_') { $m.Groups[1].Value.Trim() } else { '' }
-}
-# Issue lint: without acceptance criteria nobody can tell when the issue is done.
-function Test-HasCriteria([string]$body) {
-    ($body -match '(?m)^\s*[-*] \[[ xX]\]') -or [bool](Get-BodyField $body 'Acceptance criteria') -or
-        ($body -match '(?im)^\**acceptance criteria\**:?\s*\r?\n+\s*\S')
-}
-# Counted from the issues themselves: the milestone's open_issues/closed_issues go stale when issues move.
-function Test-MilestoneDone([int]$number) {
-    $states = @(gh issue list --state all --milestone $number --limit 1000 --json state -q '.[].state')
-    ($states -contains 'CLOSED') -and ($states -notcontains 'OPEN')
-}
+. (Join-Path $PSScriptRoot 'issues.ps1')
 # Checks gate: run the project's .ai/checks.sh on the PR branch. Returns '' on pass (or when the project has no such file), else the failure text. A PR that edits the gate itself fails it,
 # because otherwise an agent could make its own checks pass by weakening them.
 function Invoke-Checks([int]$issue, [string]$log) {
     git fetch origin --quiet
     cmd /c "git cat-file -e origin/${default}:.ai/checks.sh 2>nul"
     if ($LASTEXITCODE -ne 0) { return '' }
-    git checkout "issue-$issue" | Out-Null
-    git pull --ff-only | Out-Null
+    $null = git checkout -q "issue-$issue"; if ($LASTEXITCODE -eq 0) { $null = git pull -q --ff-only }
+    if ($LASTEXITCODE -ne 0) { return "Cannot check out issue-$issue at its latest commit." }
     if (git diff --name-only "origin/$default...HEAD" -- .ai/checks.sh) {
         return 'This PR changes `.ai/checks.sh`. Only the owner changes the checks; revert that file.'
     }
@@ -81,7 +67,7 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [switch]$Merge) 
         if ($c = @($e.items | Where-Object { $_.ref -like 'check:*' -and -not $_.passed })) { return & $end 'evidence' "The CI run does not report as passed: $($c.ref -join ', ')" }
         $out += "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
         if ($Merge) {
-            $t = gh issue view $issue --json title,body | ConvertFrom-Json   # no jq filter with quotes: Windows PowerShell 5.1 strips them from a native command line
+            $t = Read-Gh { gh issue view $issue --json title,body }   # no jq filter with quotes: Windows PowerShell 5.1 strips them from a native command line
             $v = Get-VisualReview $e.items "$base-evidence" "$($t.title)`n`n$($t.body)" "$base-visual"
             if ($v.park -or $v.findings -or -not @($v.results | Where-Object { $_.verdict -eq 'accept' })) { return & $end 'evidence' "Visual review did not accept the evidence:`n$($v.findings)$($v.park)" }
         }

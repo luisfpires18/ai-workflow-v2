@@ -36,19 +36,19 @@ if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size appli
 if ($ForceSize -and -not $tiers.ContainsKey($ForceSize.ToLower())) { throw "Unknown size '$ForceSize'. Use: $($tiers.Keys -join ', ')." }
 if ($Only) { $MaxIssues = 1 }
 function Get-Issue([int]$n) {
-    gh issue view $n --json state,title,body,milestone | ConvertFrom-Json
+    Read-Gh { gh issue view $n --json state,title,body,milestone }
 }
 function Park([int]$n, [string]$reason, [string]$logs) {
-    Say "#$n PARKED: $(($reason -split "`n")[0])"
-    gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason`n`nLogs: ``$logs-*.log``") | Out-Null
+    Say "#$n PARKED: $(($reason -split "`n")[0]). Logs: $logs-*.log"
+    $body = Save-Body "Parked by the runner. $reason"; gh issue comment $n --body-file $body | Out-Null; Remove-Item $body
 }
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
 # then works them) or a closed report issue. The owner closes the milestone; the runner never does.
 $closeouts = @{}
 function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
-    $done = (gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json) |
-        Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
+    $done = (Read-Gh { gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' }) |
+        Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match (Get-MsPattern $Milestone) } |
         Where-Object { $_.title -ne 'Unplanned' -and (Test-MilestoneDone $_.number) }   # Unplanned holds /ai-workflow:issue work that fits no milestone: never closed out
     foreach ($m in $done) {
         $lock = Lock-Work "milestone-$($m.number)"; if (-not $lock) { continue }
@@ -74,7 +74,7 @@ function Invoke-Handoff([int]$issue) {
         $log = Join-Path $logDir "issue-$issue-$(Get-Date -Format 'yyyyMMdd-HHmmss')-session$try.log"
         $null = Invoke-Agent "claude -p `"/ai-workflow:issue $issue`" --permission-mode bypassPermissions --setting-sources project --plugin-dir `"$root`" --no-chrome$tools" '' $log ($TimeoutMin * 60) $source 'WORKING THE ISSUE'
         if (Select-String -Path $log -Pattern 'RUNNING IN ANOTHER SESSION' -Quiet) { return }
-        if (Test-LimitHit $log) { Say "USAGE LIMIT. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60) }
+        if (Test-LimitHit $log) { Wait-Retry 'USAGE LIMIT.' }
     }
 }
 # One issue, from lock to merge or park. The lock is held on entry and released on every way out.

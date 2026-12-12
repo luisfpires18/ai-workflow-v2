@@ -130,13 +130,13 @@ Remove-Item $ev -Recurse -Force
 Check 'timeout kills the process' (Invoke-Agent 'ping -n 60 127.0.0.1' '' $log 2 $env:TEMP) -1
 Start-Sleep 1   # the killed process releases the log a moment later
 Remove-Item $log
-# the kill takes the whole tree: a grandchild that would write "late" after 9 s must not
+# the kill takes the whole tree: the grandchild records its pid, and that process must be gone
 $tk = Join-Path $env:TEMP "wf-tree-$PID"; New-Item -ItemType Directory $tk | Out-Null
-function Child([int]$sleep) { Remove-Item "$tk\*" -ErrorAction SilentlyContinue; "powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("sc '$tk\started' 1; Start-Sleep $sleep; sc '$tk\late' 1")) }
+function Child([int]$sleep) { Remove-Item "$tk\*" -ErrorAction SilentlyContinue; "powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("sc '$tk\started' `$PID; Start-Sleep $sleep; sc '$tk\late' 1")) }
 Check 'tree kill control: a child that finishes in time leaves its late file' "$(Invoke-Agent (Child 1) '' $log 60 $env:TEMP)|$(Test-Path "$tk\late")" '0|True'
-$t0 = Get-Date; $code = Invoke-Agent (Child 9) '' $log 1 $env:TEMP
-while (((Get-Date) - $t0).TotalSeconds -lt 14) { Start-Sleep 1 }
-Check 'timeout kills the grandchildren too' "$code|$(Test-Path "$tk\started")|$(Test-Path "$tk\late")" '-1|True|False'
+$code = Invoke-Agent (Child 60) '' $log 1 $env:TEMP
+$g = Get-Process | Where-Object Id -eq (Get-Content "$tk\started" -ErrorAction SilentlyContinue)
+Check 'timeout kills the grandchildren too' "$code|$(Test-Path "$tk\started")|$(!$g -or $g.WaitForExit(5000))" '-1|True|True'
 Remove-Item $tk -Recurse -Force; Remove-Item $log -ErrorAction SilentlyContinue
 
 # --- metrics: what Invoke-Agent spools for ai-analysis, with a fake record.py and a fake claude ---
@@ -171,8 +171,8 @@ Check 'metrics: a slow recorder is not waited for' "$(Step-Agent)|$($global:took
 Set-Content $rp "import sys; sys.exit('boom')"
 Check 'metrics: a recorder that fails' "$(Step-Agent)" '3|7'
 function Get-Item { throw 'denied' }; Remove-Item $log
-Check 'metrics: a start that fails runs the original command' "$(Step-Agent)|$((Get-Content $log) -join '')|$(@(Get-ChildItem $spool -ErrorAction SilentlyContinue).Count)" '3|7|-p --model haiku|0'
-Remove-Item function:Get-Item
+try { Check 'metrics: a start that fails runs the original command' "$(Step-Agent)|$((Get-Content $log) -join '')|$(@(Get-ChildItem $spool -ErrorAction SilentlyContinue).Count)" '3|7|-p --model haiku|0' }
+finally { Remove-Item function:Get-Item }
 $env:PATH = "$mt\bin;$env:SystemRoot\System32"
 Check 'metrics: no python' "$(Step-Agent)" '3|7'
 $env:PATH = $oldPath; Remove-Item $mt, $spool, (Split-Path $rp) -Recurse -Force -ErrorAction SilentlyContinue; $script:mx = $null
@@ -232,7 +232,7 @@ Remove-Item function:gh
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'preflight.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'issues.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'preflight.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }
@@ -354,7 +354,7 @@ foreach ($c in @(@(@('BLOCKED: external: x', 'Parked: y'), 'BLOCKED: external: x
     $global:comments = $c[0]
     Check "run command: of $($c[0].Count) comments, the open blocker is '$($c[1])'" (& $pre) $c[1]
 }
-$route = [scriptblock]::Create((Snippet 'gates.ps1'))
+$route = [scriptblock]::Create((Snippet 'issues.ps1'))
 $ac = "`n### Acceptance criteria`n`n- [ ] x"
 $routes = @("### Type`n`nInvestigation`n`n### Size`n`nSmall$ac", "### Size`n`nLarge$ac", "### Size`n`ninvestigation$ac", "### Size`n`nmedium$ac", "no size$ac", "### Size`n`nStandard`n", "### Size`n`nSmall$ac", "### Size`n`nStandard$ac") |
     ForEach-Object { $global:body = $_; & $route }
@@ -375,7 +375,7 @@ $kinds = foreach ($l in '{"type":"system"}', '{"type":"result","is_error":true,"
 }
 Check 'run command: no result or an error result is retried, else the report' ($kinds -join '|') 'retry|retry|merged PR #5'
 Remove-Item $rt -Recurse -Force
-Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'gates.ps1', 'claude -p') $true
+Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'issues.ps1', 'claude -p') $true
 Check 'run command: retry, close-out and every summary result are named' ((@('fewer than 3', 'Start-Sleep 900', '60 relaunches', 'precheck again', '-MaxIssues 0', '-CloseoutRounds 0', 'merged PR #P', 'already merged', 'blocked external', 'parked', 'held by another session', 'split into', 'investigated, closed', 'waiting on #', 'not launched: limit', 'show the error line and stop') | Where-Object { -not $run.Contains($_) }) -join ',') ''
 Check 'run command: never merges or releases' ($run -match 'gate\.ps1|gh pr merge|claim\.ps1') $false
 

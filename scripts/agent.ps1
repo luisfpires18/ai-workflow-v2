@@ -9,4 +9,5 @@ $g = Get-GitDir $Repo; $launch = if (Test-Path "$g\runner-claim") { "$g\runner-l
 $dir = Join-Path $env:TEMP "ai-workflow-agent-$PID"; New-Item -ItemType Directory -Force $dir | Out-Null
 try { $r = Invoke-Chain (Get-Content -Raw -Encoding UTF8 $PromptFile) "$dir\agent" ($Rungs -split ';') $Key } finally { if ($launch) { Remove-Item $launch -EA 0 } }
 if ($r.text) { $r.text.TrimEnd() }
+if ($r.who -and $r.who -ne 'timeout') { Remove-Item $dir -Recurse -Force -EA 0 }   # a failed run keeps its logs
 if ($r.who -eq 'timeout') { 'AGENT: timeout'; exit 2 } elseif ($r.who) { "AGENT: $($r.who)" } else { 'AGENT: none'; exit 1 }
