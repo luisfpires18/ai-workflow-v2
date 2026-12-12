@@ -1,4 +1,10 @@
 # Script-enforced gates, dot-sourced by run.ps1 (uses its $Repo, $default, $TimeoutMin and functions).
+# gh JSON; a failed gh throws instead of reading as "nothing there". The reset covers a gh that sets no exit code (test fakes).
+function Read-Gh([scriptblock]$cmd) {
+    $global:LASTEXITCODE = 0; $out = & $cmd
+    if ($LASTEXITCODE) { throw "gh failed (exit $LASTEXITCODE): $("$cmd".Trim())" }
+    $out | ConvertFrom-Json
+}
 # Value under a "### Name" heading of an issue-form body ('' if absent or left empty).
 function Get-BodyField([string]$body, [string]$name) {
     $m = [regex]::Match($body, "(?im)^###\s*$name[^\r\n]*\r?\n+\s*([^\r\n#][^\r\n]*)")
@@ -81,7 +87,7 @@ function Invoke-MergeGate([int]$issue, [int]$pr, [string]$base, [switch]$Merge) 
         if ($c = @($e.items | Where-Object { $_.ref -like 'check:*' -and -not $_.passed })) { return & $end 'evidence' "The CI run does not report as passed: $($c.ref -join ', ')" }
         $out += "EVIDENCE: $base-evidence"; $out += $e.items | ForEach-Object { "$($_.n). $($_.ref) [$($_.kind)] $($_.criterion): $($_.files -join ' ')" }
         if ($Merge) {
-            $t = gh issue view $issue --json title,body | ConvertFrom-Json   # no jq filter with quotes: Windows PowerShell 5.1 strips them from a native command line
+            $t = Read-Gh { gh issue view $issue --json title,body }   # no jq filter with quotes: Windows PowerShell 5.1 strips them from a native command line
             $v = Get-VisualReview $e.items "$base-evidence" "$($t.title)`n`n$($t.body)" "$base-visual"
             if ($v.park -or $v.findings -or -not @($v.results | Where-Object { $_.verdict -eq 'accept' })) { return & $end 'evidence' "Visual review did not accept the evidence:`n$($v.findings)$($v.park)" }
         }

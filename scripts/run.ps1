@@ -36,7 +36,7 @@ if ($ForceSize -and -not $Only) { throw '-Size needs -Issue: a forced size appli
 if ($ForceSize -and -not $tiers.ContainsKey($ForceSize.ToLower())) { throw "Unknown size '$ForceSize'. Use: $($tiers.Keys -join ', ')." }
 if ($Only) { $MaxIssues = 1 }
 function Get-Issue([int]$n) {
-    gh issue view $n --json state,title,body,milestone | ConvertFrom-Json
+    Read-Gh { gh issue view $n --json state,title,body,milestone }
 }
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0]). Logs: $logs-*.log"
@@ -47,7 +47,7 @@ function Park([int]$n, [string]$reason, [string]$logs) {
 $closeouts = @{}
 function Invoke-Closeouts {
     # Parentheses matter: PowerShell 5.1 passes a JSON array down the pipeline as one object.
-    $done = (gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' | ConvertFrom-Json) |
+    $done = (Read-Gh { gh api 'repos/{owner}/{repo}/milestones?state=open&per_page=100' }) |
         Where-Object { -not $Milestone -or "$($_.number)" -eq $Milestone -or $_.title -match ('^' + [regex]::Escape($Milestone) + '(?![\w.])') } |
         Where-Object { $_.title -ne 'Unplanned' -and (Test-MilestoneDone $_.number) }   # Unplanned holds /ai-workflow:issue work that fits no milestone: never closed out
     foreach ($m in $done) {

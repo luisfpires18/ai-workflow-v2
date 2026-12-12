@@ -3,11 +3,12 @@
 # Skipped: issues in -Exclude, and issues whose body says "Depends on #N" (or "Blocked by #N") while #N is open. -Milestone (title or number) limits the pick.
 param([string]$Repo = (Get-Location).Path, [string]$Milestone = '', [int[]]$Exclude = @(), [int[]]$Running = @())
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'gates.ps1')
 Push-Location $Repo
 try {
-    $issues = gh issue list --state open --limit 500 --json number,body,milestone,labels | ConvertFrom-Json
+    $issues = Read-Gh { gh issue list --state open --limit 500 --json number,body,milestone,labels }
     if (-not $issues) { return }; $open = @{}; foreach ($i in $issues) { $open[[int]$i.number] = $true }
-    $milestones = gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" | ConvertFrom-Json
+    $milestones = Read-Gh { gh api "repos/{owner}/{repo}/milestones?state=open&per_page=100" }
     $rank = @{}; $r = 0
     $milestones | Sort-Object @{ e = { if ($_.due_on) { [datetime]$_.due_on } else { [datetime]::MaxValue } } }, number |
         ForEach-Object { $rank[[int]$_.number] = $r++ }

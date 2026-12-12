@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'gates.ps1')
 Push-Location $Repo
 try {
-    $all = gh issue list --state all --limit 1000 --json number,state,body,labels,milestone | ConvertFrom-Json
+    $all = Read-Gh { gh issue list --state all --limit 1000 --json number,state,body,labels,milestone }
     $state = @{}; $deps = @{}
     foreach ($i in $all) {
         $state[[int]$i.number] = $i.state
