@@ -55,7 +55,7 @@ function Invoke-Chain([string]$prompt, [string]$logBase, [string[]]$Rungs, [stri
             if (-not (Test-Path "$log.answer") -and ((Test-LimitHit $log) -or (Test-LimitHit "$log.fable"))) { $hit = $true; Say "$($r.name.ToUpper()) OUT OF USAGE. TRYING THE NEXT." }
         }
         if (-not $hit -or $pass -ge $Retries) { break }
-        Say "ALL OUT OF USAGE. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60)
+        Wait-Retry 'ALL OUT OF USAGE.'
     }
     @{ who = '' }
 }

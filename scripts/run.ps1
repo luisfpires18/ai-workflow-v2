@@ -74,7 +74,7 @@ function Invoke-Handoff([int]$issue) {
         $log = Join-Path $logDir "issue-$issue-$(Get-Date -Format 'yyyyMMdd-HHmmss')-session$try.log"
         $null = Invoke-Agent "claude -p `"/ai-workflow:issue $issue`" --permission-mode bypassPermissions --setting-sources project --plugin-dir `"$root`" --no-chrome$tools" '' $log ($TimeoutMin * 60) $source 'WORKING THE ISSUE'
         if (Select-String -Path $log -Pattern 'RUNNING IN ANOTHER SESSION' -Quiet) { return }
-        if (Test-LimitHit $log) { Say "USAGE LIMIT. RETRY IN $RetryWaitMin MIN."; Start-Sleep -Seconds ($RetryWaitMin * 60) }
+        if (Test-LimitHit $log) { Wait-Retry 'USAGE LIMIT.' }
     }
 }
 # One issue, from lock to merge or park. The lock is held on entry and released on every way out.

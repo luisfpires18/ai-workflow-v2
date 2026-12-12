@@ -55,6 +55,7 @@ function Get-Prompt([string]$name, [hashtable]$vars) {
     foreach ($k in $vars.Keys) { $t = $t.Replace("{{$k}}", [string]$vars[$k]) }
     $t
 }
+function Wait-Retry([string]$Why, [string]$Tail) { Say "$Why RETRY IN $RetryWaitMin MIN.$Tail"; Start-Sleep -Seconds ($RetryWaitMin * 60) }
 # One fresh Claude session. Waits and retries while a usage limit or API error stops it. $Step is what it is doing and, optionally, what is done when it ends: 'PLANNING', 'PLAN'. Returns the exit code (-1 = timed out).
 function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]$Step, [switch]$ProjectTools, [string]$ViewDir, [string]$Effort) {
     $cmd = 'claude -p --permission-mode bypassPermissions --safe-mode --strict-mcp-config --no-chrome --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob'
@@ -64,19 +65,17 @@ function Invoke-Claude([string]$prompt, [string]$log, [string]$model, [string[]]
         $cmd = 'claude -p --permission-mode bypassPermissions --setting-sources project --no-chrome'
     }
     if ($ViewDir) { $cmd = $cmd.Replace('Bash,Read,Edit,Write,Grep,Glob', 'Read,Grep,Glob') + " --add-dir `"$ViewDir`"" }   # evidence review: read only
-    if ("$model$Effort" -match '[&|<>^%"\s]') { throw "Bad model or effort: $model $Effort" }; if ($model) { $cmd += " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+    if ("$model$Effort" -match '[&|<>^%"\s]') { throw "Bad model or effort: $model $Effort" }
     for ($try = 0; $try -le $MaxRetries; $try++) {
-        $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
+        $flags = if ($model) { " --model $model" + $(if ($model -eq 'fable') { ' --fallback-model opus' }) + $(if ($Effort) { " --effort $Effort" }) }
+        $code = Invoke-Agent "$cmd$flags" $prompt $log ($TimeoutMin * 60) $Repo $Step[0]
         if ($code -eq -1) { Say "$("$model".ToUpper()) TIMED OUT AFTER $TimeoutMin MIN."; return $code }
         if ($code -eq 0 -and -not (Test-LimitHit $log)) {
             if ($Step[1]) { Say "$("$model".ToUpper()) $($Step[1]) DONE. PROCEEDING NEXT STEP" }
             return $code
         }
-        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $cmd = $cmd.Replace(' --model fable --fallback-model opus', ' --model opus'); $try--; continue }
-        if ($try -lt $MaxRetries) {
-            Say "$("$model".ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR). RETRY IN $RetryWaitMin MIN. LOG: $log"
-            Start-Sleep -Seconds ($RetryWaitMin * 60)
-        }
+        if ($model -eq 'fable') { Say 'FABLE UNAVAILABLE. SWITCHING TO OPUS.'; Move-Item $log "$log.fable" -Force -ErrorAction SilentlyContinue; $model = 'opus'; $try--; continue }
+        if ($try -lt $MaxRetries) { Wait-Retry "$("$model".ToUpper()) STOPPED (EXIT $code, LIMIT OR API ERROR)." " LOG: $log" }
     }
     throw "Claude still failing after $MaxRetries retries. Last log: $log"
 }
