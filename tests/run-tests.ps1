@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $scripts = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts'
 . (Join-Path $scripts 'lib.ps1')
 $fail = 0
-$ownerLa = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $env:TEMP "wf-la-$PID"; New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null   # no test writes the owner's logs or metrics
+$ownerTemp = $env:TEMP; $env:TEMP = Join-Path $ownerTemp "wf-$([IO.Path]::GetRandomFileName())"   # this run's own folder, removed at the end
+$ownerLa = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $env:TEMP 'la'; New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null   # no test writes the owner's logs or metrics
 try {
 function Check([string]$name, $actual, $expected) {
     if ("$actual" -eq "$expected") { Write-Host "ok   $name" }
@@ -468,5 +469,5 @@ Check 'budget: at most 8 hard rules' (@((Get-Content (Join-Path $root 'prompts\r
 Check 'budget: at most 3 hooks' ([regex]::Matches((Get-Content -Raw (Join-Path $root 'hooks\hooks.json')), '"matcher"').Count -le 3) $true
 Check 'budget: scripts and prompts at most 1000 lines' (@(Get-ChildItem "$root\scripts", "$root\prompts" -File | Get-Content).Count -le 1000) $true
 
-} finally { Remove-Item $env:LOCALAPPDATA -Recurse -Force -ErrorAction SilentlyContinue; $env:LOCALAPPDATA = $ownerLa }
+} finally { Remove-Item $env:TEMP -Recurse -Force -ErrorAction SilentlyContinue; $env:TEMP = $ownerTemp; $env:LOCALAPPDATA = $ownerLa }
 if ($fail) { Write-Host "$fail failed"; exit 1 } else { Write-Host 'all passed' }

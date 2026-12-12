@@ -17,7 +17,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
         do {
             $done = $p.WaitForExit(5000)
             Get-Content $events -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Skip $seen | ForEach-Object { Say $_.ToUpper(); $seen++ }
-            if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; $timedOut = $true; return -1 }
+            if (-not $done -and ((Get-Date) - $p.StartTime).TotalSeconds -ge $TimeoutSec) { taskkill /T /F /PID $p.Id | Out-Null; $null = $p.WaitForExit(5000); $timedOut = $true; return -1 }   # waited: finally must not kill a dying process again
         } until ($done)
         return $p.ExitCode
     } finally {
