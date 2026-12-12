@@ -4,9 +4,9 @@
 function Invoke-Reader([string]$tool, [string]$prompt, [string]$log, [string]$doing, [string]$EvidenceDir, [string[]]$Images, [string]$Model, [string]$CodexProfile) {
     if ($tool -eq 'codex') {
         $m, $e = $Model -split ' '; $with = "$(if ($CodexProfile) { " -p $CodexProfile" })$(if ($m) { " -m $m" })$(if ($e) { " -c model_reasoning_effort=$e" })"
-        $cmd = "codex exec$with -o `"$log.answer`" --sandbox read-only -"; $dir = $Repo
         # Images by relative name, run from the evidence folder: the line stays within cmd's limit.
-        if ($EvidenceDir) { $cmd = "codex exec$with -o `"$log.answer`" -C `"$Repo`" --sandbox read-only $(($Images | ForEach-Object { "-i $_" }) -join ' ') -"; $dir = $EvidenceDir }
+        $dir, $cd, $att = if ($EvidenceDir) { $EvidenceDir, " -C `"$Repo`"", " $(($Images | ForEach-Object { "-i $_" }) -join ' ')" } else { $Repo, '', '' }
+        $cmd = "codex exec$with -o `"$log.answer`"$cd --sandbox read-only$att -"
         $code = Invoke-Agent $cmd $prompt $log ($TimeoutMin * 60) $dir $doing
         if ($code) { Remove-Item "$log.answer" -ErrorAction SilentlyContinue }   # failed: no answer
         return $code
