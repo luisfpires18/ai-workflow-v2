@@ -40,7 +40,7 @@ function Get-Issue([int]$n) {
 }
 function Park([int]$n, [string]$reason, [string]$logs) {
     Say "#$n PARKED: $(($reason -split "`n")[0]). Logs: $logs-*.log"
-    gh issue comment $n --body-file (Save-Body "Parked by the runner. $reason") | Out-Null
+    $body = Save-Body "Parked by the runner. $reason"; gh issue comment $n --body-file $body | Out-Null; Remove-Item $body
 }
 # A milestone with no open issues gets a full-suite check. The agent files defect issues (the loop
 # then works them) or a closed report issue. The owner closes the milestone; the runner never does.
