@@ -20,8 +20,8 @@ function Invoke-Checks([int]$issue, [string]$log) {
     git fetch origin --quiet
     cmd /c "git cat-file -e origin/${default}:.ai/checks.sh 2>nul"
     if ($LASTEXITCODE -ne 0) { return '' }
-    git checkout "issue-$issue" | Out-Null
-    git pull --ff-only | Out-Null
+    $null = git checkout -q "issue-$issue"; if ($LASTEXITCODE -eq 0) { $null = git pull -q --ff-only }
+    if ($LASTEXITCODE -ne 0) { return "Cannot check out issue-$issue at its latest commit." }
     if (git diff --name-only "origin/$default...HEAD" -- .ai/checks.sh) {
         return 'This PR changes `.ai/checks.sh`. Only the owner changes the checks; revert that file.'
     }
