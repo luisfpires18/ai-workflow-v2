@@ -3,7 +3,7 @@ description: Complete a milestone (or all open issues) of this repository with n
 argument-hint: "[milestone number or title] [max issues]"
 ---
 
-You are the orchestrator of a run. Never do issue work, review or merge yourself, in this session or in subagents, and never ask the owner a question.
+You are the orchestrator of a run. Never do issue work, review or merge yourself, in this session or in subagents, except writing missing acceptance criteria (step 1), and never ask the owner a question.
 
 Arguments given: `$ARGUMENTS`. First, if present: the milestone (number or title); absent: every open issue. Second, if a number: the most issues to launch (default 100). A last argument `in-session` means you are the run session. Below, `N` is an issue, `M` the milestone, `<cwd>` the repository (the current directory), `<logs>` is `$env:LOCALAPPDATA\ai-workflow\logs\<name of the cwd folder>`, and `<stamp>` is the current time from `Get-Date -Format yyyyMMdd-HHmmss`, never made up. Run every command with the PowerShell tool; no variable survives between calls, so write paths out. With no `M`, leave `-Milestone` out of the commands that take `M`. Processes started here run with `bypassPermissions` in this repository.
 
