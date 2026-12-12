@@ -30,7 +30,7 @@ function Invoke-Agent([string]$CommandLine, [string]$Prompt, [string]$Log, [int]
 # Value of the last "KEY: value" line in a log ('' if none). Agents end their output with such a line.
 function Get-Result([string]$Log, [string]$Key) {
     if (-not (Test-Path $Log)) { return '' }
-    $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + $Key + ':\s*([\w-]+)') | Select-Object -Last 1
+    $m = Select-String -Path $Log -Pattern ('^[\s*`]*' + [regex]::Escape($Key) + ':\s*([\w-]+)') | Select-Object -Last 1
     if ($m) { $m.Matches[0].Groups[1].Value.ToLower() } else { '' }
 }
 # A log can hold the echoed prompt (codex), so verdicts are read from $Log.answer: codex writes it itself (-o), others get a copy here.
