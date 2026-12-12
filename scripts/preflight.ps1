@@ -5,7 +5,7 @@
 # Not checked: dependencies listed only in a milestone description.
 param([string]$Repo = (Get-Location).Path, [string]$Milestone = '')
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'gates.ps1')
+. (Join-Path $PSScriptRoot 'issues.ps1')
 Push-Location $Repo
 try {
     $all = Read-Gh { gh issue list --state all --limit 1000 --json number,state,body,labels,milestone }

@@ -232,7 +232,7 @@ Remove-Item function:gh
 
 # --- run.ps1 parses ---
 $errs = $null
-foreach ($f in 'review.ps1', 'gates.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'preflight.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
+foreach ($f in 'review.ps1', 'gates.ps1', 'issues.ps1', 'evidence.ps1', 'worktree.ps1', 'next-issue.ps1', 'preflight.ps1', 'gate.ps1', 'agent.ps1', 'claim.ps1', 'run.ps1') {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $scripts $f), [ref]$null, [ref]$errs)
     Check "$f has no syntax errors" $errs.Count 0
 }
@@ -354,7 +354,7 @@ foreach ($c in @(@(@('BLOCKED: external: x', 'Parked: y'), 'BLOCKED: external: x
     $global:comments = $c[0]
     Check "run command: of $($c[0].Count) comments, the open blocker is '$($c[1])'" (& $pre) $c[1]
 }
-$route = [scriptblock]::Create((Snippet 'gates.ps1'))
+$route = [scriptblock]::Create((Snippet 'issues.ps1'))
 $ac = "`n### Acceptance criteria`n`n- [ ] x"
 $routes = @("### Type`n`nInvestigation`n`n### Size`n`nSmall$ac", "### Size`n`nLarge$ac", "### Size`n`ninvestigation$ac", "### Size`n`nmedium$ac", "no size$ac", "### Size`n`nStandard`n", "### Size`n`nSmall$ac", "### Size`n`nStandard$ac") |
     ForEach-Object { $global:body = $_; & $route }
@@ -375,7 +375,7 @@ $kinds = foreach ($l in '{"type":"system"}', '{"type":"result","is_error":true,"
 }
 Check 'run command: no result or an error result is retried, else the report' ($kinds -join '|') 'retry|retry|merged PR #5'
 Remove-Item $rt -Recurse -Force
-Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'gates.ps1', 'claude -p') $true
+Check 'run command: logs folder, precheck, route, launch, in that order' (Test-Order $run 'New-Item -ItemType Directory -Force', 'gh pr list --head', 'issues.ps1', 'claude -p') $true
 Check 'run command: retry, close-out and every summary result are named' ((@('fewer than 3', 'Start-Sleep 900', '60 relaunches', 'precheck again', '-MaxIssues 0', '-CloseoutRounds 0', 'merged PR #P', 'already merged', 'blocked external', 'parked', 'held by another session', 'split into', 'investigated, closed', 'waiting on #', 'not launched: limit', 'show the error line and stop') | Where-Object { -not $run.Contains($_) }) -join ',') ''
 Check 'run command: never merges or releases' ($run -match 'gate\.ps1|gh pr merge|claim\.ps1') $false
 

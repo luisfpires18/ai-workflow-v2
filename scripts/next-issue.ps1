@@ -3,7 +3,7 @@
 # Skipped: issues in -Exclude, and issues whose body says "Depends on #N" (or "Blocked by #N") while #N is open. -Milestone (title or number) limits the pick.
 param([string]$Repo = (Get-Location).Path, [string]$Milestone = '', [int[]]$Exclude = @(), [int[]]$Running = @())
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'gates.ps1')
+. (Join-Path $PSScriptRoot 'issues.ps1')
 Push-Location $Repo
 try {
     $issues = Read-Gh { gh issue list --state open --limit 500 --json number,body,milestone,labels }
