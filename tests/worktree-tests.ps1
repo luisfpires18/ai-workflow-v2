@@ -70,6 +70,8 @@ Check 'enter: a milestone' (Enter-Worktree 'milestone-1') ''
 Check 'enter: detached' "$(git symbolic-ref -q --short HEAD)" ''
 Set-Content m.txt 'x'; $lock = Lock-Work 'milestone-1'; Exit-Worktree $lock
 Check 'exit: dirty detached folder is kept' "$(Test-Path "$source-milestone-1\m.txt")" 'True'
+Check 'resume: a detached leftover is stashed, and the tree is clean' "$(Enter-Worktree 'milestone-1')|$(Test-Path m.txt)|$(G $source 'stash list --format=%gs')" '|False|On (no branch): runner: leftover'
+$lock = Lock-Work 'milestone-1'; Exit-Worktree $lock
 
 # --- work lands on dev when origin has it, else on the default branch ---
 function gh { $global:LASTEXITCODE = 0; 'master' }
