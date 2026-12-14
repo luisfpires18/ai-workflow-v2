@@ -1,4 +1,4 @@
-# ai-workflow-v2
+# ai-workflow
 
 You write GitHub milestones and issues. A script loop implements, reviews, merges and closes them.
 

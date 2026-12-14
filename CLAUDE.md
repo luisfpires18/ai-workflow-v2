@@ -1,4 +1,4 @@
-# ai-workflow-v2
+# ai-workflow
 
 A PowerShell runner that works GitHub issues. State lives in GitHub. v1 sank under what this file forbids.
 
